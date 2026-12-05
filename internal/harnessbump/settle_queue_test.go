@@ -15,6 +15,8 @@ func TestSettleQueueGuards(t *testing.T) {
 		want   Action
 	}{
 		{"queued behind", func(p map[string]any) { p["queued"] = true; p["mergeStateStatus"] = "BEHIND" }, ActionQueued},
+		{"queued with unknown merge state", func(p map[string]any) { p["queued"] = true; p["mergeStateStatus"] = "UNKNOWN" }, ActionQueued},
+		{"unconfirmed unknown merge state", func(p map[string]any) { p["mergeStateStatus"] = "UNKNOWN" }, ActionWait},
 		{"clean but behind", func(p map[string]any) { p["behind"] = 1 }, ActionUpdateBranch},
 		{"old base approval", func(p map[string]any) { p["queueBase"] = "new-base" }, ActionReview},
 		{"reassociated old review", func(p map[string]any) {
@@ -180,6 +182,8 @@ func TestSettleReconcilesQueueTerminalStates(t *testing.T) {
 		{"closed after open list", 1, "CLOSED", "", false, false, false, ActionHandOff, false},
 		{"closed before enqueue", 2, "CLOSED", "", false, false, false, ActionMerge, true},
 		{"ejected from queue", 1, "OPEN", "", true, false, false, ActionHandOff, false},
+		{"merged while checking queue intent", 2, "MERGED", "merged-commit", true, false, false, ActionMerged, false},
+		{"entry returned while checking queue intent", 2, "OPEN", "", true, true, false, ActionQueued, false},
 		{"still queued", 1, "OPEN", "", true, true, false, ActionQueued, false},
 		{"merged different head", 1, "MERGED", "merged-commit", true, false, true, ActionWait, false},
 		{"different head before enqueue", 2, "MERGED", "merged-commit", false, false, true, ActionMerge, true},
@@ -189,6 +193,7 @@ func TestSettleReconcilesQueueTerminalStates(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := prJSON(1, "harness-bump/codex-1.2.3", "aaa", "APPROVED", "aaa", "SUCCESS", "CLEAN")
+			p["queueIntent"] = tc.intent
 			var calls []string
 			inner := fakeGH([]map[string]any{p}, &calls)
 			reads := 0

@@ -39,6 +39,7 @@ export class TaskmasterPanelModel {
   // where the add-PRD flow's canonical file lands. Null until detection
   // has answered — the destination note never invents a path.
   docsPath: string | null = null;
+  docsRelativePath: string | null = null;
   tasksError: string | null = null;
   generateError: string | null = null;
   initializeError: string | null = null;
@@ -50,6 +51,7 @@ export class TaskmasterPanelModel {
   // rapid clicks before the first response cannot issue multiple POSTs.
   generating = false;
   adding = false;
+  lastAddedTaskID: string | null = null;
 
   private client: ApiClient;
   private projectID: string;
@@ -67,6 +69,7 @@ export class TaskmasterPanelModel {
   async refresh(): Promise<void> {
     const seq = ++this.refreshSeq;
     this.docsPath = null;
+    this.docsRelativePath = null;
     let info: TaskmasterInfo;
     try {
       info = await this.client.getTaskmasterInfo(this.projectID);
@@ -90,6 +93,11 @@ export class TaskmasterPanelModel {
     if (seq !== this.refreshSeq) return;
     this.state = "ready";
     this.docsPath = info.docs_path;
+    this.docsRelativePath = info.docs_path === info.path
+      ? ""
+      : info.docs_path.startsWith(`${info.path}/`)
+        ? info.docs_path.slice(info.path.length + 1)
+        : info.docs_path;
     await Promise.all([this.refreshTasks(), this.refreshPrds()]);
   }
 
@@ -137,6 +145,7 @@ export class TaskmasterPanelModel {
         this.addError = `task creation was accepted, but task ${created.id} was not present after refresh`;
         return false;
       }
+      this.lastAddedTaskID = created.id;
       return true;
     } catch (err) {
       this.addError = err instanceof Error ? err.message : String(err);

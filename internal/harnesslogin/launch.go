@@ -20,13 +20,13 @@ const OpenerPath = "/usr/local/libexec/noisedeck-login/xdg-open"
 // executables, not a separate manual approval for each upstream release.
 var shippedVersions = map[string]string{"codex": "codex-cli " + codexVersion, "pi": piVersion}
 
-type boundedOutput struct{ bytes.Buffer }
+type boundedOutput struct{ buffer bytes.Buffer }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 1024 {
+	if b.buffer.Len()+len(p) > 1024 {
 		return 0, io.ErrShortBuffer
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 // LaunchEnvironment is called before spawning a CLI, never during a login.
@@ -57,7 +57,7 @@ func launchEnvironment(ctx context.Context, provider, executable, socket string,
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output boundedOutput
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
-	if cmd.Run() != nil || strings.TrimSpace(output.String()) != want {
+	if cmd.Run() != nil || strings.TrimSpace(output.buffer.String()) != want {
 		return nil
 	}
 	path := os.Getenv("PATH")
@@ -233,7 +233,7 @@ func ShippedCodexExecutable(ctx context.Context, executable string) string {
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output boundedOutput
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
-	if cmd.Run() != nil || strings.TrimSpace(output.String()) != shippedVersions["codex"] {
+	if cmd.Run() != nil || strings.TrimSpace(output.buffer.String()) != shippedVersions["codex"] {
 		return ""
 	}
 	return candidate

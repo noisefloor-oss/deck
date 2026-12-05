@@ -510,8 +510,8 @@ export class FilesPanelModel {
 
   // imageSrc is the image route for one listing generation of the file.
   // The listing's mtime and size name the generation, so a changed file is
-  // a different URL: the response is never cached, but an <img> whose src
-  // did not change is never asked to fetch again.
+  // a different URL. The DOM shell retains each fetched response until this
+  // source changes.
   private imageSrc(entry: FileEntry): string {
     return this.client.projectFileImageUrl(this.projectID, entry.path, `${entry.mtime}:${entry.size ?? 0}`);
   }

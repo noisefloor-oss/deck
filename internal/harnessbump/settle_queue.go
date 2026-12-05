@@ -74,20 +74,7 @@ func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullR
 	if err != nil {
 		return d, "", err
 	}
-	if q.Head != pr.HeadRefOid {
-		d.Action, d.Reason = ActionWait, "head changed; a later pass must prove it"
-		return d, "", nil
-	}
-	if q.State == "MERGED" {
-		d.Action, d.Reason = ActionMerged, "already merged at "+q.MergeCommit.OID
-		return d, q.Base, nil
-	}
-	if q.State == "CLOSED" {
-		d.Action, d.Reason = ActionHandOff, "pull request closed without merging; a person must reconcile it"
-		return d, q.Base, nil
-	}
-	if q.Entry != nil {
-		d.Action, d.Reason = ActionQueued, "already queued; awaiting actual merge"
+	if observeQueueDecision(&d, q) {
 		return d, q.Base, nil
 	}
 	prior, err := bumpQueueIntent(ctx, gh, repo, pr)
@@ -95,7 +82,18 @@ func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullR
 		return d, "", err
 	}
 	if prior {
-		d.Action, d.Reason = ActionHandOff, "a recorded queue submission is no longer queued; a person must reconcile it"
+		// The queue entry can disappear as GitHub finishes the merge.
+		// Refresh the PR after reading the intent before escalating.
+		q, err = readBumpQueue(ctx, gh, repo, pr.Number)
+		if err != nil {
+			return d, "", err
+		}
+		if !observeQueueDecision(&d, q) {
+			d.Action, d.Reason = ActionHandOff, "a recorded queue submission is no longer queued; a person must reconcile it"
+		}
+		return d, q.Base, nil
+	}
+	if d.Action == ActionWait {
 		return d, q.Base, nil
 	}
 	raw, err := gh(ctx, "api", "repos/"+repo+"/compare/"+url.PathEscape(q.Base+"..."+q.Head))
@@ -119,6 +117,22 @@ func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullR
 		d.Action, d.Reason = ActionReview, "approval does not identify the current immutable head and base"
 	}
 	return d, q.Base, nil
+}
+
+func observeQueueDecision(d *Decision, q bumpQueueSnapshot) bool {
+	switch {
+	case q.Head != d.Head:
+		d.Action, d.Reason = ActionWait, "head changed; a later pass must prove it"
+	case q.State == "MERGED":
+		d.Action, d.Reason = ActionMerged, "already merged at "+q.MergeCommit.OID
+	case q.State == "CLOSED":
+		d.Action, d.Reason = ActionHandOff, "pull request closed without merging; a person must reconcile it"
+	case q.Entry != nil:
+		d.Action, d.Reason = ActionQueued, "already queued; awaiting actual merge"
+	default:
+		return false
+	}
+	return true
 }
 
 func bumpReviewPins(pr pullRequest, bot, base string) bool {

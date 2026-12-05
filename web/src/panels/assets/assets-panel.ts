@@ -6,7 +6,8 @@
 import { formatFileSize } from "../../lib/format.ts";
 import { ApiError } from "../../api/http.ts";
 import type { AssetDeleteFile, AssetDeleteResult, AssetEntry, AssetListing, AssetLocation } from "../../api/assets.ts";
-import type { FileApiClient } from "../../api/files.ts";
+import type { FileApiClient, UploadConflictInfo } from "../../api/files.ts";
+import { uploadBasename } from "../files/files-panel.ts";
 import { WATCH_INTERVAL_MS } from "./assets-news.ts";
 
 export type AssetsPanelState = "loading" | "ready" | "unavailable";
@@ -32,7 +33,7 @@ export const UNCONFIRMED_REASON = "Delete sent; no answer came back from the wor
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]);
 
-type AssetClient = Pick<FileApiClient, "listProjectAssets" | "deleteProjectAssets" | "subscribeProjectAssetEvents">;
+type AssetClient = Pick<FileApiClient, "listProjectAssets" | "deleteProjectAssets" | "subscribeProjectAssetEvents" | "uploadProjectFile">;
 
 export interface AssetsPanelCallbacks {
   onChange?: () => void;
@@ -58,10 +59,19 @@ export class AssetsPanelModel {
   // next scan; a deleted file leaves the list.
   private outcomes = new Map<string, AssetOutcome>();
   private refreshSeq = 0;
-  private refreshing = false;
+  private refreshPromise: Promise<void> | null = null;
   private refreshAgain = false;
   private openState = false;
   private unsubscribe: (() => void) | null = null;
+  uploading = false;
+  uploadErrors: string[] = [];
+  conflictQueue: { name: string; file: File; existing: UploadConflictInfo["existing"] }[] = [];
+  private batchUploading = false;
+  private replacing = false;
+
+  get replacingBusy(): boolean {
+    return this.batchUploading || this.replacing;
+  }
   private poll: ReturnType<typeof setInterval> | null = null;
 
   constructor(client: AssetClient, projectID: string, cb: AssetsPanelCallbacks = {}) {
@@ -113,20 +123,25 @@ export class AssetsPanelModel {
 
   // One scan owns the listing at a time. Events during it fold into one
   // follow-up instead of superseding each other and discarding every answer.
+  // Every caller waits for that coalesced cycle, not just the scan already in
+  // flight, so conflict controls cannot re-enable before the follow-up ends.
   async refresh(): Promise<void> {
-    if (this.refreshing) {
+    if (this.refreshPromise !== null) {
       this.refreshAgain = true;
-      return;
+      return this.refreshPromise;
     }
-    this.refreshing = true;
-    try {
-      do {
-        this.refreshAgain = false;
-        await this.scan();
-      } while (this.refreshAgain && this.openState);
-    } finally {
-      this.refreshing = false;
-    }
+    const pending = (async (): Promise<void> => {
+      try {
+        do {
+          this.refreshAgain = false;
+          await this.scan();
+        } while (this.refreshAgain && this.openState);
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+    this.refreshPromise = pending;
+    return pending;
   }
 
   private async scan(): Promise<void> {
@@ -189,10 +204,25 @@ export class AssetsPanelModel {
     this.cb.onChange?.();
   }
 
+  selectAll(): void {
+    for (const entry of this.entries().filter(isDeletable)) {
+      if (!this.selection.has(entry.path)) this.selection.set(entry.path, entry.version);
+    }
+    this.cb.onChange?.();
+  }
+
   clearSelection(): void {
     if (this.selection.size === 0) return;
     this.selection.clear();
     this.cb.onChange?.();
+  }
+
+  get deletableCount(): number {
+    return this.entries().filter(isDeletable).length;
+  }
+
+  get allSelected(): boolean {
+    return this.deletableCount > 0 && this.selection.size === this.deletableCount;
   }
 
   get selectedCount(): number {
@@ -272,6 +302,81 @@ export class AssetsPanelModel {
     this.lastDelete = null;
     this.cb.onChange?.();
   }
+
+  get conflict(): { name: string; file: File; existing: UploadConflictInfo["existing"] } | null {
+    return this.conflictQueue[0] ?? null;
+  }
+
+  // upload writes each picked file into .deck/assets/<name> through the
+  // files upload endpoint, one request at a time. A name the server refuses
+  // to take joins the conflict queue with the server's observed version, so
+  // Replace can approve exactly that file rather than anything that moved
+  // in the meantime. The rest of the selection is never dropped: after the
+  // queue is answered the listing is read back once the batch resolves.
+  async upload(files: readonly File[]): Promise<void> {
+    if (this.uploading || this.replacing || files.length === 0) return;
+    this.batchUploading = true;
+    this.uploading = true;
+    this.uploadErrors = [];
+    this.conflictQueue = [];
+    this.cb.onChange?.();
+    for (const file of files) {
+      const name = uploadBasename(file.name);
+      if (name === "") {
+        this.uploadErrors.push(`${file.name}: not a file name`);
+        continue;
+      }
+      try {
+        await this.client.uploadProjectFile(this.projectID, `.deck/assets/${name}`, file);
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 409 && cause.conflict?.existing) {
+          this.conflictQueue.push({ name, file, existing: cause.conflict.existing as UploadConflictInfo["existing"] });
+          this.cb.onChange?.();
+          continue;
+        }
+        this.uploadErrors.push(`${name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+    }
+    this.batchUploading = false;
+    this.uploading = this.replacing;
+    await this.refresh();
+  }
+
+  // replaceConflict re-sends the queue head with the version its conflict
+  // reported, approving that exact replacement. While a response is pending
+  // no second replacement or dismissal can retire or overwrite the item:
+  // the queue head is captured at call time and only that item is updated
+  // or retired. A fresh 409's new facts and the enabled controls are rendered
+  // together after the listing refresh settles.
+  async replaceConflict(): Promise<void> {
+    if (this.replacing || this.batchUploading) return;
+    const held = this.conflict;
+    if (held === null) return;
+    this.replacing = true;
+    this.uploading = true;
+    try {
+      await this.client.uploadProjectFile(this.projectID, `.deck/assets/${held.name}`, held.file, { version: held.existing.version });
+      this.conflictQueue.shift();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409 && cause.conflict?.existing) {
+        this.conflictQueue[0] = { name: held.name, file: held.file, existing: cause.conflict.existing as UploadConflictInfo["existing"] };
+        this.cb.onChange?.();
+      } else {
+        this.uploadErrors.push(`${held.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+        this.conflictQueue.shift();
+      }
+    }
+    await this.refresh();
+    this.replacing = false;
+    this.uploading = false;
+    this.cb.onChange?.();
+  }
+
+  dismissConflict(): void {
+    if (this.replacing) return;
+    this.conflictQueue.shift();
+    this.cb.onChange?.();
+  }
 }
 
 export function isDeletable(entry: AssetEntry): boolean {
@@ -299,15 +404,6 @@ export function countWord(n: number, capital = false): string {
 
 export function filesNoun(n: number): string {
   return n === 1 ? "file" : "files";
-}
-
-// The consent's title and its confirming button.
-export function deleteTitle(n: number): string {
-  return `Delete ${n} ${filesNoun(n)}?`;
-}
-
-export function deleteAction(n: number): string {
-  return `Delete ${n} ${filesNoun(n)}`;
 }
 
 // The outcome's title: "2 of 5 files deleted", or "5 files deleted" when

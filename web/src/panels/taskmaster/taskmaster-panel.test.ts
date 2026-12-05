@@ -171,6 +171,15 @@ test("a ready panel sorts master first and preselects the first PRD", async () =
   assert.equal(m.selectedPrd, "PRD.md");
 });
 
+test("refresh derives the project-relative docs path from the engine response", async () => {
+  const model = new TaskmasterPanelModel(fakeApi({
+    getTaskmasterInfo: () => Promise.resolve({ path: "/x", config_path: "c", tasks_path: "t", docs_path: "/x/.tasks/docs" }),
+  }), "p1");
+  await model.refresh();
+  assert.equal(model.docsRelativePath, ".tasks/docs");
+  assert.equal(model.selectedPrd, "PRD.md");
+});
+
 test("totalTasks counts every task and subtask across every tag", async () => {
   const m = new TaskmasterPanelModel(fakeApi(), "p1");
   await m.refresh();
@@ -657,6 +666,98 @@ test("boardTasks priority filter uses normalized keys", () => {
   assert.deepEqual(shown.map((t) => t.id), ["3", "9"], "med matches medium; missing priority matches none");
 });
 
+test("a dependency absent from the board does not make a task blocked", async () => {
+  const { panel } = await readyPanel({
+    listTaskmasterTasks: () => Promise.resolve({
+      master: { tasks: [{ id: "1", title: "unknown prerequisite", status: "pending", dependencies: ["404"] }] },
+    }),
+  });
+  const previousWindow = globalThis.window;
+  (globalThis as unknown as { window: { matchMedia: () => { matches: boolean } } }).window = {
+    matchMedia: () => ({ matches: true }),
+  };
+  try {
+    (panel as unknown as { mobileShow: string }).mobileShow = "ready";
+    const ready = (panel as unknown as { resolvedColumns(): { shown: unknown[] }[] }).resolvedColumns();
+    assert.equal(ready[0]!.shown.length, 1);
+    (panel as unknown as { mobileShow: string }).mobileShow = "blocked";
+    const blocked = (panel as unknown as { resolvedColumns(): { shown: unknown[] }[] }).resolvedColumns();
+    assert.equal(blocked[0]!.shown.length, 0);
+    (globalThis as unknown as { window: { matchMedia: () => { matches: boolean } } }).window = {
+      matchMedia: () => ({ matches: false }),
+    };
+    const desktop = (panel as unknown as { resolvedColumns(): { shown: unknown[] }[] }).resolvedColumns();
+    assert.equal(desktop[0]!.shown.length, 1, "desktop ignores the mobile Show filter");
+  } finally {
+    if (previousWindow === undefined) delete (globalThis as unknown as { window?: unknown }).window;
+    else (globalThis as unknown as { window: unknown }).window = previousWindow;
+  }
+});
+
+test("mobile ignores desktop priority filters and limits arrival promotion to mobile", async () => {
+  const { model, panel } = await readyPanel({
+    listTaskmasterTasks: () => Promise.resolve({
+      master: { tasks: [
+        { id: "1", title: "high", status: "pending", priority: "high" },
+        { id: "2", title: "low", status: "pending", priority: "low" },
+        { id: "3", title: "medium", status: "pending", priority: "medium" },
+      ] },
+    }),
+  });
+  const state = panel as unknown as {
+    hiddenPriorities: Set<string>;
+    promoteLastAdded: boolean;
+    resolvedColumns(): { shown: TmTask[] }[];
+  };
+  state.hiddenPriorities.add("low");
+  assert.deepEqual(state.resolvedColumns()[0]!.shown.map((task) => task.id), ["1", "3"]);
+
+  const previousWindow = globalThis.window;
+  (globalThis as unknown as { window: { matchMedia: () => { matches: boolean } } }).window = {
+    matchMedia: () => ({ matches: true }),
+  };
+  try {
+    model.lastAddedTaskID = "3";
+    state.promoteLastAdded = true;
+    assert.deepEqual(state.resolvedColumns()[0]!.shown.map((task) => task.id), ["3", "1", "2"],
+      "mobile shows every priority and promotes only the new task");
+
+    (globalThis as unknown as { window: { matchMedia: () => { matches: boolean } } }).window = {
+      matchMedia: () => ({ matches: false }),
+    };
+    assert.deepEqual(state.resolvedColumns()[0]!.shown.map((task) => task.id), ["1", "3"],
+      "desktop restores its own filter and selected ordering");
+  } finally {
+    if (previousWindow === undefined) delete (globalThis as unknown as { window?: unknown }).window;
+    else (globalThis as unknown as { window: unknown }).window = previousWindow;
+  }
+});
+
+test("entering mobile exposes an active desktop search", async () => {
+  const { box, panel } = await readyPanel();
+  const state = panel as unknown as {
+    mobileLayout: boolean;
+    mobileSearchOpen: boolean;
+    searchQuery: string;
+    onViewportResize(): void;
+  };
+  state.searchQuery = "no-task-has-this-title";
+  const previousWindow = globalThis.window;
+  (globalThis as unknown as { window: { matchMedia: () => { matches: boolean } } }).window = {
+    matchMedia: () => ({ matches: true }),
+  };
+  try {
+    state.onViewportResize();
+    assert.equal(state.mobileSearchOpen, true);
+    assert.equal(state.searchQuery, "no-task-has-this-title");
+    assert.ok(box.html().includes("data-tm-mobile-search-results"));
+    assert.ok(box.html().includes("No tasks match “no-task-has-this-title”"));
+  } finally {
+    if (previousWindow === undefined) delete (globalThis as unknown as { window?: unknown }).window;
+    else (globalThis as unknown as { window: unknown }).window = previousWindow;
+  }
+});
+
 test("boardTasks sorts: id numerically, priority by rank, status by label", () => {
   assert.deepEqual(boardTasks(boardFixture, "", null, "id").map((t) => t.id), ["2", "3", "9", "10"]);
   assert.deepEqual(
@@ -1008,7 +1109,9 @@ test("the header exposes working task and PRD entry points plus a named close", 
   assert.ok(html.includes('aria-label="Close tasks"'), "the close control is named");
   assert.match(html, /data-tm-close[^>]*class="[^"]*h-7 w-7/, "28px icon button");
   assert.match(html, /data-tm-close[^>]*class="[^"]*max-md:h-11 max-md:w-11/, "44px mobile target");
-  assert.match(html, /data-tm-add-prd="header"[^>]*class="[^"]*max-md:h-11/, "44px mobile target");
+  assert.match(html, /data-tm-add-prd="header"[^>]*class="[^"]*max-md:hidden/, "Add PRD moves into board options on mobile");
+  assert.match(html, /data-tm-mobile-search[^>]*class="[^"]*max-md:h-11 max-md:w-11/, "44px mobile search target");
+  assert.match(html, /data-tm-board-options[^>]*class="[^"]*max-md:h-11 max-md:w-11/, "44px mobile board-options target");
   assert.match(html, /data-tm-add-prd="header"[^>]*class="[^"]*h-7/, "28px desktop pill");
   assert.match(html, /data-tm-add-task="header"[^>]*class="[^"]*max-md:h-11/, "44px mobile target");
   assert.ok(html.includes(">Add PRD…<"));
@@ -1031,6 +1134,7 @@ test("addTask reports success only after the returned id appears in a canonical 
   await model.refresh();
   assert.equal(await model.addTask({ title: "hostile; $(text)", description: "d", details: "x", priority: "high" }), true);
   assert.equal(model.addError, null);
+  assert.equal(model.lastAddedTaskID, "10");
 });
 
 test("addTask keeps an honest error when refresh does not contain the returned id", async () => {
@@ -1064,8 +1168,18 @@ test("the Add task dialog is labelled, focuses its required title, and has mobil
   assert.match(html, /role="dialog" aria-modal="true" aria-label="Add task"/);
   assert.match(html, /data-tm-task-title required/);
   assert.match(html, /data-tm-task-priority/);
+  assert.match(html, /data-tm-add-lane="In progress"/);
+  assert.match(html, /data-tm-task-dependencies placeholder="12, 14"/);
+  assert.doesNotMatch(html, /<input[^>]*data-tm-task-dependencies[^>]*inputmode=/);
   assert.match(html, /<button type="submit" data-tm-task-add-submit\s+[^>]*data-hint="Add a task to this board"/);
   assert.match(html, /pointer-coarse:min-h-11/);
+});
+
+test("the public Add task entry resets the lane on desktop", async () => {
+  const { panel } = await readyPanel();
+  (panel as unknown as { mobileStatus: string }).mobileStatus = "Done";
+  assert.equal(await panel.openAddTask(), true);
+  assert.equal((panel as unknown as { addTaskLane: string }).addTaskLane, "To do");
 });
 
 test("the close control reports to the workspace rather than hiding itself", async () => {
@@ -1097,8 +1211,8 @@ test("the toolbar wraps and the search field is capped at 420px", async () => {
   }
   assert.ok(box.html().includes('aria-label="Search tasks"'));
   assert.ok(box.html().includes('data-hint="Search tasks by title or id"'), "the field leads with its verb");
-  assert.match(box.html(), /<span data-tm-sort-caption class="text-caption leading-\[1\.55\] text-text-tertiary">Sort<\/span>/,
-    "the Sort label rides the 1.55 body ratio, not the caption token's 1.4");
+  assert.match(box.html(), /<span data-tm-sort-caption class="text-body-sm leading-\[1\.55\] text-text-secondary">Sort<\/span>/,
+    "the Sort label is 13px secondary text on the body line ratio");
   for (const label of ["Status", "Priority"]) {
     assert.ok(box.html().includes(`>${label}</button>`), `the ${label} segment`);
   }
@@ -1144,7 +1258,7 @@ test("the board keeps equal desktop columns and a single mobile lane", async () 
     "gap-3",
     "overflow-hidden",
     "px-3",
-    "pt-[10px]",
+    "pt-0",
     "md:grid-cols-3",
     "md:gap-5",
     "md:px-5",
@@ -1167,8 +1281,10 @@ test("the mobile status selector is an accessible group over one lane", async ()
     [true, false, false],
     "To do is the initial lane",
   );
+  assert.ok(html.includes("max-w-full flex-wrap items-baseline justify-center gap-1 whitespace-nowrap"), "status names stay intact and long counts wrap as a whole");
   for (const match of buttons) {
     assert.ok(match[0].includes("min-h-11"), `${match[1]} target reaches 44px`);
+    assert.ok(match[0].includes("min-w-0"), `${match[1]} can shrink without forcing a wider lane`);
   }
   const sectionClasses = new Map(
     [...html.matchAll(/<section[^>]*data-tm-status="([^"]*)"[^>]*class="([^"]*)"/g)]
@@ -1212,7 +1328,7 @@ test("columns are unboxed and scroll independently", async () => {
   }
   // One scroller per column, not one for the board.
   assert.equal(box.html().split("overflow-y-auto").length - 1, 3);
-  assert.match(box.html(), /class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4"/);
+  assert.match(box.html(), /class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4 pt-\[10px\] md:pt-3"/);
 });
 
 // Nothing tappable may sit under the touch floor on a phone. The sort tabs
@@ -1229,26 +1345,14 @@ test("the sort tabs keep the touch floor on a phone", () => {
   assert.match(floored, /min-height:\s*var\(--touch-min\)/, "the floor is --touch-min");
 });
 
-// The pill tabs are 13px sentence-case labels, not the 11px uppercase
-// micro style the DS token defaults to. This guards the rule so the label
-// cannot silently return to micro caps.
-test("the sort tabs use the sentence-case label style", () => {
+test("the Tasks sort tabs use normal 13px type without tracking", () => {
   const css = readFileSync(new URL("../../styles/app.css", import.meta.url), "utf8");
-  const tabBlock = /\.tab\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
-  assert.ok(/\.tab\s*\{/.test(css), ".tab rule exists");
-  assert.match(tabBlock, /font-size:\s*var\(--type-label-size\)/, "pill tab label is 13px");
-  assert.match(tabBlock, /line-height:\s*normal/, "pill tab line box is normal");
-  assert.match(tabBlock, /letter-spacing:\s*var\(--type-label-ls\)/, "pill tab tracking matches the label token");
-  assert.match(
-    tabBlock,
-    /font-variant-caps:\s*all-small-caps/,
-    "pill tabs use the label voice's all-small-caps treatment",
-  );
-  assert.equal(
-    /text-transform:\s*uppercase/.test(tabBlock),
-    false,
-    "pill tabs must not uppercase their labels",
-  );
+  const tabBlock = /\[data-tm-toolbar\]\s+\.tab\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  assert.ok(tabBlock !== "", "the Tasks sort-tab rule exists");
+  assert.match(tabBlock, /font-size:\s*var\(--type-body-sm-size\)/, "sort tabs are 13px");
+  assert.match(tabBlock, /font-variant-caps:\s*normal/, "sort tabs do not use small caps");
+  assert.match(tabBlock, /letter-spacing:\s*0/, "sort tabs have no added tracking");
+  assert.match(tabBlock, /padding:\s*5px 12px/, "sort tabs use the reference padding");
 });
 
 // Body text inherits letter-spacing, so a rule on the body reaches every
@@ -1266,8 +1370,13 @@ test("the body rule sets no letter-spacing", () => {
   );
 });
 
-test("a column header uses the sidebar Projects label tokens", async () => {
+test("one stationary desktop header row carries the lane labels and 13px counts", async () => {
   const { box } = await readyPanel();
+  const row = /<div data-tm-column-headers class="([^"]*)"/.exec(box.html());
+  assert.ok(row !== null, box.html());
+  for (const declaration of ["hidden", "md:grid", "grid-cols-3", "gap-5", "border-b", "border-border", "px-5", "py-[10px]"]) {
+    assert.ok(row[1]!.includes(declaration), `${declaration} missing from ${row[1]}`);
+  }
   const header = /<span data-tm-column-title class="([^"]*)">To do<\/span>/.exec(box.html());
   assert.ok(header !== null, box.html());
   const headingClasses = header[1]!;
@@ -1277,16 +1386,12 @@ test("a column header uses the sidebar Projects label tokens", async () => {
     "uppercase",
     "tracking-[0.07em]",
     "text-text-secondary",
+    "leading-[1.55]",
   ]) {
     assert.ok(headingClasses.includes(declaration), `${declaration} missing from ${headingClasses}`);
   }
   assert.equal(headingClasses.includes("font-label"), false, headingClasses);
-  assert.equal(headingClasses.includes("max-md:"), false, headingClasses);
-  // Neither header span sets a line-height, so both inherit the
-  // body ratio against their own size - that is what makes the header 18.6px
-  // and lands the first card at its intended y.
-  assert.match(box.html(), /<span class="ml-auto font-ui text-caption leading-\[1\.55\] text-text-tertiary">/);
-  assert.ok(headingClasses.includes("leading-[1.55]"), `inherited line ratio missing from ${headingClasses}`);
+  assert.match(box.html(), /<span data-tm-column-count="To do" class="ml-auto font-ui text-body-sm leading-\[1\.55\] tabular-nums text-text-tertiary">/);
 });
 
 test("a card is a title-only summary: plain 12px id, 15px title, no footer", async () => {
@@ -1314,7 +1419,7 @@ test("a card is a title-only summary: plain 12px id, 15px title, no footer", asy
   assert.ok(classes.includes("flex-col"), "the card is a column flex");
   assert.ok(body.includes("flex-none"), "the card's children are flex:none");
   // The id is PLAIN mono at 12px — no chip, no background.
-  assert.match(body, /<span class="flex-none font-mono text-caption leading-\[normal\] text-text-tertiary">1<\/span>/);
+  assert.match(body, /<span data-tm-card-id class="flex-none font-mono text-caption leading-\[normal\] text-text-secondary">1<\/span>/);
   assert.equal(/rounded-mark|bg-surface-muted/.test(body), false, "no id chip: " + body);
   // The title is the only UI-voice text on the card, clamped to two lines.
   assert.match(body, /<span data-tm-card-title class="[^"]*line-clamp-2[^"]*break-words[^"]*">first<\/span>/);
@@ -1350,18 +1455,18 @@ test("a card with dependencies and progress pins them to the bottom after a spac
   assert.equal(/h-\[/.test(progress[1]!), false, `the progress row is natural height: ${progress[1]}`);
 });
 
-test("the priority marker is a 6px dot plus an 11px caps label", async () => {
+test("the priority marker is a 6px dot plus a sentence-case secondary label", async () => {
   const { box } = await readyPanel({
     listTaskmasterTasks: () => Promise.resolve({
       master: { tasks: [{ id: "1", title: "hot", status: "pending", priority: "high" }] },
     }),
   });
   const html = box.html();
-  const dot = /<span aria-hidden="true" class="h-1\.5 w-1\.5 flex-none rounded-full (bg-[a-z-]+)"><\/span><span class="([^"]*)">high<\/span>/.exec(html);
+  const dot = /<span aria-hidden="true" class="h-1\.5 w-1\.5 flex-none rounded-full (bg-[a-z-]+)"><\/span><span class="([^"]*)">High<\/span>/.exec(html);
   assert.ok(dot !== null, html);
   assert.equal(dot[1]!, "bg-error", "high is the error hue");
-  assert.ok(dot[2]!.includes("priority-label"), `the label carries the uppercase normal-line-box treatment: ${dot[2]}`);
-  assert.equal(dot[2]!.includes("font-label"), false, `the label no longer uses the system's small-caps voice: ${dot[2]}`);
+  assert.ok(dot[2]!.includes("priority-label"), `the label keeps its priority styling hook: ${dot[2]}`);
+  assert.ok(dot[2]!.includes("text-text-secondary"), `the label is readable secondary ink: ${dot[2]}`);
 });
 
 test("priority dots use the priority colors, and out-of-schema values show verbatim", async () => {
@@ -1399,7 +1504,7 @@ test("dependencies are one ellipsized interface-face line of inert text on the c
   const { box } = await readyPanel();
   const deps = /<span data-tm-card-dependencies class="([^"]*)">depends on <span data-task-dependency-inert>1<\/span><\/span>/.exec(box.html());
   assert.ok(deps !== null, box.html());
-  for (const declaration of ["truncate", "font-ui", "text-caption"]) {
+  for (const declaration of ["truncate", "font-ui", "text-caption", "text-text-secondary"]) {
     assert.ok(deps[1]!.includes(declaration), `${declaration} missing from ${deps[1]}`);
   }
   assert.ok(
@@ -1728,6 +1833,7 @@ test("a changed poll keeps what the dialogs hold and the focus within them", asy
     "[data-tm-task-priority]": "high",
   };
   for (const [selector, value] of Object.entries(typed)) field(selector).value = value;
+  (panel as unknown as { addTaskPriority: string }).addTaskPriority = "high";
   const description = field("[data-tm-task-description]");
   description.focus();
   description.setSelectionRange(4, 6);

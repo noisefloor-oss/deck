@@ -80,6 +80,7 @@ type planFile struct {
 	PortMin               int          `json:"port_min"`
 	PortMax               int          `json:"port_max"`
 	Samples               []samplePlan `json:"samples"`
+	TaskmasterExecutable  string       `json:"taskmaster_executable"`
 }
 
 func main() {
@@ -150,6 +151,9 @@ func serve(planPath string) error {
 	}
 
 	cfg := config.Defaults()
+	if plan.TaskmasterExecutable != "" {
+		cfg.Taskmaster.Executable = plan.TaskmasterExecutable
+	}
 	cfg.Server.Bind = plan.Backend
 	cfg.Server.AllowedOrigins = []string{plan.DeckOrigin}
 	if plan.Loopback {

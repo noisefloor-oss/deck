@@ -2,6 +2,7 @@ package workspaceruntime
 
 import (
 	"context"
+	"io"
 	"os/exec"
 	"strings"
 	"testing"
@@ -33,10 +34,13 @@ func TestExecRunnerDoesNotInheritAmbientEnvironment(t *testing.T) {
 
 func TestCommandOutputIsBounded(t *testing.T) {
 	var output boundedOutput
+	if _, ok := any(&output).(io.ReaderFrom); ok {
+		t.Fatal("subprocess output can bypass the size limit")
+	}
 	for range 100 {
 		output.Write([]byte(strings.Repeat("x", 1024)))
 	}
-	if !output.overflow || output.Len() > 64*1024 {
+	if !output.overflow || output.buffer.Len() > 64*1024 {
 		t.Fatal("native observation output is not bounded")
 	}
 }

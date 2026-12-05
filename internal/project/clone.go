@@ -244,17 +244,19 @@ func (c *Cloner) Start(req CloneRequest) (*CloneJob, error) {
 		case CloneDone:
 			continue
 		}
-		entries, err := run.anchor.leafEntries()
-		if err != nil {
-			a.close()
-			return nil, err
-		}
-		if len(entries) != 0 {
-			continue // the partial occupies its destination; publishLeaf refuses it
-		}
-		if err := c.removeEmpty(run); err != nil {
-			a.close()
-			return nil, err
+		if run.anchor.leaf != nil {
+			entries, err := run.anchor.leafEntries()
+			if err != nil {
+				a.close()
+				return nil, err
+			}
+			if len(entries) != 0 {
+				continue // the partial occupies its destination; publishLeaf refuses it
+			}
+			if err := c.removeEmpty(run); err != nil {
+				a.close()
+				return nil, err
+			}
 		}
 		run.anchor.close()
 		delete(c.jobs, id)
@@ -721,8 +723,12 @@ func (c *Cloner) Resume(id string) (*CloneJob, error) {
 	if run.job.Status != CloneStopped && run.job.Status != CloneFailed {
 		return nil, fmt.Errorf("%w: %s", ErrCloneNotStopped, run.job.Status)
 	}
-	if err := c.removePartial(run); err != nil {
-		return nil, err
+	// A failed publication can leave the job alive after its partial copy
+	// was removed. In that case there is nothing to clear on retry.
+	if run.anchor.leaf != nil {
+		if err := c.removePartial(run); err != nil {
+			return nil, err
+		}
 	}
 	// The leaf is created, held and published again exactly as the first
 	// was, so the resumed clone is anchored the same way.
@@ -745,7 +751,7 @@ func (c *Cloner) Discard(id string) error {
 	if run.job.Status == CloneRunning {
 		return fmt.Errorf("%w: cancel it first", ErrCloneNotStopped)
 	}
-	if run.job.Status != CloneDone {
+	if run.job.Status != CloneDone && run.anchor.leaf != nil {
 		if err := c.removePartial(run); err != nil {
 			return err
 		}

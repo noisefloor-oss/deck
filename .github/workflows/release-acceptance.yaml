@@ -19,14 +19,14 @@ on:
         type: string
       native_backend:
         required: false
-        default: self-hosted
+        default: github
         type: string
   workflow_dispatch:
     inputs:
       native_backend:
         description: Native acceptance backend override
         required: false
-        default: self-hosted
+        default: github
         type: choice
         options:
           - self-hosted
@@ -52,7 +52,7 @@ concurrency:
 
 jobs:
   source:
-    runs-on: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.source.outputs.sha }}
@@ -80,11 +80,16 @@ jobs:
           echo "sha=${SOURCE}" >>"${GITHUB_OUTPUT}"
 
   bwrap-proof:
-    # Keep this source/build proof on the hosted pool: the private runner's
-    # slow toolchain downloads exhausted the proof deadline.
     needs: source
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    # The restricted runner shares its Docker host with production. Only the
+    # trusted private main release may select it.
+    runs-on: >-
+      ${{ github.event.repository.private && vars.NOISEDECK_PRIVATE_RELEASE_REPOSITORY == github.repository &&
+          github.ref == 'refs/heads/main' && inputs.source_sha == '' &&
+          contains(fromJSON('["self-hosted","auto"]'), inputs.native_backend || vars.NOISEDECK_NATIVE_BACKEND || 'github') &&
+          fromJSON('{"group":"deck-private-release-window","labels":"noisefloor-linux-amd64"}') ||
+          'ubuntu-24.04' }}
     timeout-minutes: 15
 
     steps:
@@ -93,6 +98,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
 
       - name: Prove the pinned Bubblewrap executable identity
         run: |
@@ -155,7 +161,7 @@ jobs:
   portable-checks:
     needs: source
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
       native_backend: ${{ steps.select_native_runner.outputs.backend }}
@@ -206,7 +212,7 @@ jobs:
         id: select_native_runner
         env:
           GH_TOKEN: ${{ github.token }}
-          NOISEDECK_NATIVE_BACKEND: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'github' || inputs.native_backend || vars.NOISEDECK_NATIVE_BACKEND || 'self-hosted' }}
+          NOISEDECK_NATIVE_BACKEND: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'github' || inputs.native_backend || vars.NOISEDECK_NATIVE_BACKEND || 'github' }}
         run: deploy/select-native-runner.sh
 
   native-worker:
@@ -440,6 +446,32 @@ jobs:
               opencode --version
             '
 
+      - name: Verify A2A inbox recovery in the MemPalace image
+        run: |
+          set -euo pipefail
+          a2a_ref=$(sed -n 's/^ARG NOISE_A2A_REF=//p' Dockerfile)
+          [[ "$a2a_ref" =~ ^[0-9a-f]{40}$ ]]
+          a2a_source=$(mktemp -d)
+          trap 'rm -rf "$a2a_source"' EXIT
+          git -C "$a2a_source" init --quiet
+          git -C "$a2a_source" fetch --quiet --no-tags --depth=1 \
+            "${NOISE_A2A_REPO:-https://github.com/noisefloor-oss/a2a.git}" "$a2a_ref"
+          test "$(git -C "$a2a_source" rev-parse FETCH_HEAD)" = "$a2a_ref"
+          git -C "$a2a_source" show "$a2a_ref:test_a2a.py" | \
+            docker run --rm --interactive --network none --user 1000:1000 \
+              --entrypoint sh "${MEMPALACE_TEST_IMAGE}" -eu -c '
+              probe=$(mktemp -d)
+              cd "$probe"
+              trap '\''cd / && rm -rf "$probe"'\'' EXIT
+              cat > test_a2a.py
+              ln -s /usr/local/bin/a2a a2a.py
+              export A2A_STATE_DIR="$probe/state" A2A_NO_COURIER=1
+              python3 -B -c "import nacl.public"
+              python3 -B -m unittest -v \
+                test_a2a.A2ATest.test_explicit_inbox_and_wait_recover_courier_receipts_past_an_old_cursor \
+                test_a2a.A2ATest.test_ledger_reports_one_state_per_recipient
+            '
+
       - name: Verify fresh-home SQLite storage survives a container restart
         run: |
           trap 'docker volume rm --force "${MEMPALACE_HOME_VOLUME}"' EXIT
@@ -591,7 +623,7 @@ jobs:
       always() && !cancelled() &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [portable-checks, bwrap-proof, native-worker]
-    runs-on: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Certify selected native backend

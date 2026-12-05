@@ -176,22 +176,54 @@ function abortError(): Error {
 // connection from the tree as it is now. Anything that changed during a
 // dropped connection is therefore already folded into that baseline and
 // will never arrive as an event, so a reopen is itself a change: re-read
-// once. The browser's own reconnect fires this without any gesture from
-// the caller.
+// once. A hard disconnect gets three fresh connections before the caller
+// falls back to polling.
+const CHANGE_FEED_MAX_RETRIES = 3;
+const CHANGE_FEED_RETRY_DELAY_MS = 250;
+
 function subscribeChanges(url: string, event: string, onChange: () => void, onClosed?: () => void): () => void {
-  const events = new EventSource(url);
-  events.addEventListener(event, onChange);
+  let active: EventSource | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retries = 0;
   let connected = false;
-  events.addEventListener("open", () => {
-    if (connected) onChange();
-    connected = true;
-  });
-  // A refusal the browser will not retry (a non-stream answer, an HTTP
-  // error) leaves the stream closed for good; the caller polls instead.
-  events.addEventListener("error", () => {
-    if (events.readyState === EventSource.CLOSED) onClosed?.();
-  });
-  return () => events.close();
+  let stopped = false;
+
+  const connect = (): void => {
+    const source = new EventSource(url);
+    active = source;
+    source.addEventListener(event, () => {
+      if (active === source && !stopped) onChange();
+    });
+    source.addEventListener("open", () => {
+      if (active !== source || stopped) return;
+      if (connected) onChange();
+      connected = true;
+      retries = 0;
+    });
+    source.addEventListener("error", () => {
+      if (active !== source || stopped || source.readyState !== EventSource.CLOSED) return;
+      active = null;
+      source.close();
+      if (retries >= CHANGE_FEED_MAX_RETRIES) {
+        onClosed?.();
+        return;
+      }
+      retries += 1;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!stopped) connect();
+      }, CHANGE_FEED_RETRY_DELAY_MS);
+    });
+  };
+  connect();
+
+  return () => {
+    stopped = true;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+    active?.close();
+    active = null;
+  };
 }
 
 export class HttpApiClient implements ApiClient, FileApiClient, LaneApiClient {
@@ -864,9 +896,9 @@ export class HttpApiClient implements ApiClient, FileApiClient, LaneApiClient {
     return `/api/projects/${encodeURIComponent(projectID)}/files/download?path=${encodeURIComponent(path)}`;
   }
 
-  // projectFileImageUrl is a URL for an <img> to load: the browser fetches
-  // and decodes it itself, and the server refuses anything that is not an
-  // allowlisted image format.
+  // projectFileImageUrl locates one image response for the viewer to fetch
+  // and decode. The server refuses anything that is not an allowlisted image
+  // format.
   projectFileImageUrl(projectID: string, path: string, version?: string): string {
     const url = `/api/projects/${encodeURIComponent(projectID)}/files/image?path=${encodeURIComponent(path)}`;
     return version === undefined ? url : `${url}&v=${encodeURIComponent(version)}`;

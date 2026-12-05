@@ -187,7 +187,10 @@ func Settle(ctx context.Context, gh GH, repo, botLogin string, only int, apply b
 			}
 		}
 		var queueBase string
-		if d.Action == ActionMerge || d.Action == ActionUpdateBranch {
+		// GitHub can report an unknown merge state while the reviewed head
+		// waits in the queue. Read the entry before starting another wait.
+		if d.Action == ActionMerge || d.Action == ActionUpdateBranch ||
+			(d.Action == ActionWait && fastCheckState(pr) == "SUCCESS") {
 			d, queueBase, err = prepareQueueDecision(ctx, gh, repo, botLogin, pr, d)
 			if err != nil {
 				return decisions, err

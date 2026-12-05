@@ -48,7 +48,7 @@ if (!existsSync(join(DIST, "index.html"))) {
 
 const SIDEBAR_W = 272;
 const TITLEBAR_H = 48;
-const MOBILE_TITLEBAR_H = 56;
+const MOBILE_TITLEBAR_H = 78;
 const TERMINAL_MIN_W = 360;
 const PROJECTS_TYPOGRAPHY = {
   size: "11px",
@@ -230,9 +230,9 @@ try {
   page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
-  await page.route(`${origin}/auth/session`, (route) =>
+  await context.route(`${origin}/auth/session`, (route) =>
     route.fulfill({ status: 204, body: "", headers: { "X-Noisedeck-Auth-Mode": "builtin" } }));
-  await page.route(`${origin}/api/**`, async (route) => {
+  await context.route(`${origin}/api/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
@@ -382,16 +382,20 @@ try {
     if (request.method() === "GET" && path.startsWith(`${base}/taskmaster/tasks/`)) {
       const id = decodeURIComponent(path.slice(`${base}/taskmaster/tasks/`.length));
       const found = Object.values(tasks).flatMap((tag) => tag.tasks).find((task) => String(task.id) === id);
-      return found === undefined ? json(404, { error: "not_found" }) : json(200, found);
+      if (found !== undefined) return json(200, found);
+      const parent = Object.values(tasks).flatMap((tag) => tag.tasks).find((task) =>
+        (task.subtasks ?? []).some((subtask) => String(subtask.id) === id.split(".").at(-1)));
+      const subtask = parent?.subtasks?.find((candidate) => String(candidate.id) === id.split(".").at(-1));
+      return subtask === undefined ? json(404, { error: "not_found" }) : json(200, { ...subtask, parentId: parent.id });
     }
     if (request.method() === "POST" && path === `${base}/taskmaster/tasks`) {
       assert.equal(request.headers()["x-csrf-token"], "probe-csrf");
       const input = request.postDataJSON();
       addedTasks.push(input);
-      const id = String(39 + addedTasks.length);
+      const id = String(Math.max(39, ...Object.values(tasks).flatMap((tag) => tag.tasks.map((task) => Number(task.id) || 0))) + 1);
       tasks = {
         ...tasks,
-        master: { ...tasks.master, tasks: [...tasks.master.tasks, { id, title: input.title, status: "pending", priority: input.priority, description: input.description, details: input.details }] },
+        master: { ...tasks.master, tasks: [...tasks.master.tasks, { id, title: input.title, status: input.status ?? "pending", priority: input.priority, dependencies: input.dependencies ?? [], description: input.description, details: input.details }] },
       };
       return json(201, { id });
     }
@@ -421,7 +425,22 @@ try {
       });
     }
     if (request.method() === "GET" && path === `${base}/files`) {
-      return json(200, { path: "", at_root: true, entries: [] });
+      const dir = url.searchParams.get("path") ?? "";
+      if (dir === ".taskmaster/docs") {
+        return json(200, {
+          path: dir,
+          parent: ".taskmaster",
+          at_root: false,
+          entries: [
+            { name: "prd.md", path: ".taskmaster/docs/prd.md", dir: false, size: 24, mode: "0644", mtime: "2026-01-01T00:00:00Z" },
+            { name: "OTHER.md", path: ".taskmaster/docs/OTHER.md", dir: false, size: 24, mode: "0644", mtime: "2026-01-01T00:00:00Z" },
+          ],
+        });
+      }
+      return json(200, { path: dir, at_root: dir === "", entries: [] });
+    }
+    if (request.method() === "GET" && path === `${base}/files/view`) {
+      return json(200, { content: "# Probe PRD\n" });
     }
     // The live shell reads the chat ledger for every selected session.
     // A probe that is not about chats answers with an empty
@@ -1246,9 +1265,9 @@ try {
   const sortLabel = panel.getByText("Sort", { exact: true });
   const sortType = await sortLabel.evaluate((el) => {
     const s = getComputedStyle(el);
-    return { size: s.fontSize, family: s.fontFamily };
+    return { size: s.fontSize, family: s.fontFamily, color: s.color };
   });
-  assert.equal(sortType.size, "12px");
+  assert.equal(sortType.size, "13px");
   await assertFontVoice(page, sortType.family, "ui", `the Sort label is UI voice: ${sortType.family}`);
 
   const sortPills = panel.locator(".tabs-pill button");
@@ -1256,12 +1275,20 @@ try {
     "the active sort pill carries a text arrow and inactive pills do not");
   assert.equal(await panel.locator(".tabs-pill button svg").count(), 0,
     "sort direction is a text arrow, not a Lucide icon");
-  const pillWidths = await sortPills.evaluateAll((els) =>
-    els.map((el) => el.getBoundingClientRect().width));
-  // Existing licensed/OFL baselines differ in glyph advance, not padding.
-  const expectedPillWidths = title.family.includes("Jost") ? [47, 64, 72] : [47, 63, 75];
+  const pillType = await sortPills.evaluateAll((els) => els.map((el) => {
+    const style = getComputedStyle(el);
+    return {
+      size: style.fontSize,
+      caps: style.fontVariantCaps,
+      tracking: style.letterSpacing,
+      padding: [style.paddingLeft, style.paddingRight],
+    };
+  }));
   for (const [index, label] of ["ID", "Status", "Priority"].entries()) {
-    near(pillWidths[index], expectedPillWidths[index], `${label} pill width`);
+    assert.equal(pillType[index].size, "13px", `${label} font size`);
+    assert.equal(pillType[index].caps, "normal", `${label} does not use small caps`);
+    assert.ok(pillType[index].tracking === "0px" || pillType[index].tracking === "normal", `${label} has no added tracking`);
+    assert.deepEqual(pillType[index].padding, ["12px", "12px"], `${label} horizontal padding`);
   }
 
   // ---- the board: three unboxed columns that scroll independently ----
@@ -1278,16 +1305,26 @@ try {
   assert.equal(grid.columns.length, 3, `three columns, got ${grid.columns.join(" ")}`);
   assert.equal(new Set(grid.columns).size, 1, `equal columns, got ${grid.columns.join(" ")}`);
   assert.equal(grid.gap, "20px");
-  assert.deepEqual(grid.padding, ["10px", "20px", "0px", "20px"]);
+  assert.deepEqual(grid.padding, ["0px", "20px", "0px", "20px"]);
   assert.equal(grid.overflow, "hidden");
 
-  const columnHeadings = await panel.locator("[data-tm-board] section header span:first-child")
+  const columnHeadings = await panel.locator("[data-tm-column-headers] header span:first-child")
     .allInnerTexts();
   assert.deepEqual(
     columnHeadings.map((t) => t.trim().toLowerCase()),
     ["to do", "in progress", "done"],
     "the three status columns, in the design's order",
   );
+  const headerRowStyle = await panel.locator("[data-tm-column-headers]").evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      background: style.backgroundColor,
+      top: style.borderTopWidth,
+      bottom: style.borderBottomWidth,
+    };
+  });
+  assert.deepEqual(headerRowStyle, { background: "rgba(0, 0, 0, 0)", top: "0px", bottom: "1px" },
+    "the stationary header row has one bottom rule and no fill or top border");
   const columnBoxes = await panel.locator("[data-tm-board] section").evaluateAll((sections) =>
     sections.map((el) => {
       const s = getComputedStyle(el);
@@ -1315,11 +1352,16 @@ try {
   // Independent scrolling, measured: scrolling one column leaves the
   // others where they were.
   const scrollers = panel.locator("[data-tm-board] section > div");
+  const headerBottom = (await box(panel.locator("[data-tm-column-headers]"))).y
+    + (await box(panel.locator("[data-tm-column-headers]"))).height;
+  near((await box(scrollers.nth(2))).y, headerBottom, "the Done scroller starts at the header rule");
   const before = await scrollers.evaluateAll((els) => els.map((e) => e.scrollTop));
   await scrollers.nth(2).evaluate((el) => { el.scrollTop = 40; });
   const after = await scrollers.evaluateAll((els) => els.map((e) => e.scrollTop));
   assert.ok(after[2] > before[2], "the Done column scrolled");
   assert.deepEqual(after.slice(0, 2), before.slice(0, 2), "the other columns did not move");
+  const clippedCardTop = await scrollers.nth(2).locator("[data-tm-card]").first().evaluate((el) => el.getBoundingClientRect().top);
+  assert.ok(clippedCardTop < headerBottom, "the scrolled card is clipped at the header rule");
   await scrollers.nth(2).evaluate((el) => { el.scrollTop = 0; });
 
   const typography = (locator) => locator.evaluate((el) => {
@@ -1349,7 +1391,7 @@ try {
   for (const heading of desktopHeadings) {
     assert.deepEqual(await typography(heading), projectsTypography, "desktop column typography matches Projects");
   }
-  const columnCount = await panel.locator("[data-tm-board] section header span").nth(1)
+  const columnCount = await panel.locator('[data-tm-column-count="To do"]')
     .evaluate((el) => {
       const s = getComputedStyle(el);
       return { text: el.textContent, size: s.fontSize, family: s.fontFamily };
@@ -1359,7 +1401,7 @@ try {
     String(TODO_IDS.length),
     "To do holds pending + blocked, across both tags and including subtasks",
   );
-  assert.equal(columnCount.size, "12px");
+  assert.equal(columnCount.size, "13px");
   // The count is interface chrome, not machine output, so it speaks in the
   // UI face - mono is reserved for the machine's own voice.
   await assertFontVoice(page, columnCount.family, "ui", `the count is UI voice: ${columnCount.family}`);
@@ -1397,6 +1439,26 @@ try {
   assert.equal(anatomy.id.size, "12px", "card ids are the one 12px metadata");
   await assertFontVoice(page, anatomy.id.family, "mono", `the id is mono: ${anatomy.id.family}`);
   assert.equal(anatomy.id.background, "rgba(0, 0, 0, 0)", "the id is plain — no chip");
+  const cardMeta = await card.evaluate((el) => {
+    const idStyle = getComputedStyle(el.querySelector("[data-tm-card-id]"));
+    const priority = el.querySelector(".priority-label");
+    const priorityStyle = getComputedStyle(priority);
+    const depsStyle = getComputedStyle(el.querySelector("[data-tm-card-dependencies]"));
+    return {
+      idColor: idStyle.color,
+      priorityText: priority.textContent,
+      prioritySize: priorityStyle.fontSize,
+      priorityWeight: priorityStyle.fontWeight,
+      priorityColor: priorityStyle.color,
+      depsColor: depsStyle.color,
+    };
+  });
+  assert.equal(cardMeta.idColor, sortType.color, "the card id uses secondary ink");
+  assert.equal(cardMeta.priorityText, "High", "the priority word is sentence case");
+  assert.equal(cardMeta.prioritySize, "12px", "the priority word is 12px");
+  assert.equal(cardMeta.priorityWeight, "500", "the priority word is medium weight");
+  assert.equal(cardMeta.priorityColor, sortType.color, "the priority word uses secondary ink");
+  assert.equal(cardMeta.depsColor, sortType.color, "dependencies use secondary ink");
   assert.equal(anatomy.title.text, "Wire the provider descriptor");
   assert.equal(anatomy.title.size, "15px");
   assert.equal(anatomy.title.weight, "500");
@@ -1478,12 +1540,12 @@ try {
   assert.deepEqual(hues.high.size, ["6px", "6px"]);
   assert.deepEqual(
     [hues.high.label, hues.medium.label, hues.low.label],
-    ["high", "medium", "low"],
-    "med normalizes to medium",
+    ["High", "Medium", "Low"],
+    "med normalizes to sentence-case Medium",
   );
-  assert.equal(hues.high.labelSize, "11px");
+  assert.equal(hues.high.labelSize, "12px");
   await assertFontVoice(page, hues.high.labelFamily, "ui", `the priority label is UI voice: ${hues.high.labelFamily}`);
-  assert.equal(hues.high.labelTransform, "uppercase", "the priority label is uppercased in CSS, not in the copy");
+  assert.equal(hues.high.labelTransform, "none", "the priority label uses sentence-case copy without CSS capitalization");
   assert.equal(hues.high.labelLineHeight, "normal", "the priority label sits on a normal line box");
   assert.equal(hues.high.labelWeight, "500");
 
@@ -1543,7 +1605,7 @@ try {
     "search narrows the board");
   assert.equal(await panel.locator("[data-tm-task='2']").count(), 1);
   assert.equal(
-    await panel.locator("[data-tm-board] section header span").nth(1).innerText(),
+    await panel.locator('[data-tm-column-count="To do"]').innerText(),
     `0/${TODO_IDS.length}`,
     "a filtered column says how much it is hiding",
   );
@@ -1588,8 +1650,9 @@ try {
     "the card button holds no nested focus stop",
   );
   await panel.locator("[data-tm-task='2']").click();
-  const dialog = modals.getByRole("dialog", { name: "Task 2" });
+  const dialog = modals.getByRole("dialog", { name: "Task 2" }).locator("[data-tm-detail-desktop]");
   await dialog.waitFor();
+  assert.equal(await modals.locator("[data-tm-mobile-detail]").isVisible(), false, "desktop never renders the mobile detail");
   assert.equal(
     await panel.locator("[role=dialog]").count(),
     0,
@@ -1762,6 +1825,10 @@ try {
     "the replacement renegotiates no geometry - the connect URL carried it",
   );
   assert.equal(resizeCount(), beforeReplacementResizes);
+  terminalSocket.close();
+  await waitFor(() => socketOpens === 3, "an ordinary socket close reclaims the visible terminal");
+  await page.locator("[data-live-terminal] .xterm-rows").getByText("READY", { exact: false }).first().waitFor();
+  assert.equal(await page.locator("[data-live-attach]").count(), 0, "the reclaimed terminal needs no manual Reconnect click");
   const beforeReplacementReopenResizes = resizeCount();
   await tasksButton.click();
   await waitForPanelState(panel, true, "Tasks reopens after session replacement");
@@ -1819,10 +1886,11 @@ try {
   assert.equal(await addTaskDialog.getByLabel("Title").evaluate((el) => el === document.activeElement), true,
     "task title receives initial focus");
   await addTaskDialog.getByLabel("Title").fill("Unsaved focus regression");
-  await addTaskDialog.getByRole("button", { name: "Cancel", exact: true }).focus();
+  const addTaskCancel = addTaskDialog.locator(".dialog-foot").getByRole("button", { name: "Cancel", exact: true });
+  await addTaskCancel.focus();
   tasks = { ...baseTasks, master: { ...baseTasks.master, tasks: baseTasks.master.tasks.map(task => task.id === 1 ? { ...task, title: "Refresh while Cancel has focus" } : task) } };
   await waitFor(async () => (await panel.locator('[data-tm-task="1"] [data-tm-card-title]').textContent()) === "Refresh while Cancel has focus", "canonical poll redraws the board with an open dialog", 15000);
-  assert.equal(await addTaskDialog.getByRole("button", { name: "Cancel", exact: true }).evaluate(element => document.activeElement === element), true, "poll preserves Cancel focus");
+  assert.equal(await addTaskCancel.evaluate(element => document.activeElement === element), true, "poll preserves Cancel focus");
   assert.equal(await addTaskDialog.getByLabel("Title").inputValue(), "Unsaved focus regression", "poll preserves edited fields alongside button focus");
   await page.keyboard.press("Enter");
   await addTaskDialog.waitFor({ state: "detached" });
@@ -1831,7 +1899,7 @@ try {
   await panel.getByRole("button", { name: "Add task" }).click();
   await addTaskDialog.waitFor();
   await addTaskDialog.getByLabel("Title").fill("Submit focus regression");
-  const addTaskSubmit = addTaskDialog.locator("[data-tm-task-add-submit]");
+  const addTaskSubmit = addTaskDialog.locator(".dialog-foot [data-tm-task-add-submit]");
   await addTaskSubmit.focus();
   tasks = { ...baseTasks, master: { ...baseTasks.master, tasks: baseTasks.master.tasks.map(task => task.id === 1 ? { ...task, title: "Refresh while submit has focus" } : task) } };
   await waitFor(async () => (await panel.locator('[data-tm-task="1"] [data-tm-card-title]').textContent()) === "Refresh while submit has focus", "canonical poll redraws the board with Add task submit focused", 15000);
@@ -1852,7 +1920,7 @@ try {
   await addTaskDialog.getByLabel("Title").fill("Literal; $(do-not-run)");
   await addTaskDialog.getByLabel("Description").fill("Description <b>stays text</b>");
   await addTaskDialog.getByLabel("Details").fill("Details && untouched");
-  await addTaskDialog.getByLabel("Priority").selectOption("high");
+  await addTaskDialog.locator("select[data-tm-task-priority]").selectOption("high");
   await addTaskDialog.getByRole("button", { name: "Add task" }).dblclick();
   await addTaskDialog.waitFor({ state: "detached" });
   assert.equal(addedTasks.length, 2, "rapid activation adds only one task mutation");
@@ -2000,10 +2068,10 @@ try {
       await topBar.evaluate((element) => getComputedStyle(element).borderBottomWidth),
     );
     near(mobileTopBarBox.height, MOBILE_TITLEBAR_H, `${width}px workspace titlebar height`);
-    near(targetBox.y - mobileTopBarBox.y, 5.5, `${width}px Panels top breathing room`);
+    near(targetBox.y - mobileTopBarBox.y, 28.5, `${width}px Panels clears the safe area and centers in the 54px row`);
     near(
       mobileTopBarBox.y + mobileTopBarBox.height - mobileTopBarBorder - targetBox.y - targetBox.height,
-      5.5,
+      4.5,
       `${width}px Panels bottom breathing room`,
     );
     // The phone trigger is a bare icon: no count badge on any surface.
@@ -2053,14 +2121,46 @@ try {
         targetBox.width >= 44 && targetBox.height >= 44,
         `${width}px status target is ${targetBox.width}×${targetBox.height}, below 44×44`,
       );
+      const label = await btn.evaluate((element) => {
+        const name = element.firstElementChild.firstElementChild;
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        return {
+          lines: range.getClientRects().length,
+          whitespace: getComputedStyle(name).whiteSpace,
+          overflow: element.scrollWidth - element.clientWidth,
+        };
+      });
+      assert.equal(label.lines, 1, `${width}px status label wraps onto another line`);
+      assert.equal(label.whitespace, "nowrap", `${width}px status label permits a word break`);
+      assert.ok(label.overflow <= 1, `${width}px status label overflows its button by ${label.overflow}px`);
+    }
+    {
+      const progressButton = statusButtons.filter({ hasText: /^In progress/ });
+      const progressCount = progressButton.locator("[data-tm-status-count]");
+      const originalCount = await progressCount.textContent();
+      for (const count of ["10", "1/10", "10/100"]) {
+        await progressCount.evaluate((element, value) => { element.textContent = value; }, count);
+        const dynamic = await progressButton.evaluate((element) => {
+          const name = element.firstElementChild.firstElementChild;
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          return {
+            lines: range.getClientRects().length,
+            overflow: element.scrollWidth - element.clientWidth,
+          };
+        });
+        assert.equal(dynamic.lines, 1, `${width}px In progress splits with count ${count}`);
+        assert.ok(dynamic.overflow <= 1, `${width}px In progress count ${count} overflows by ${dynamic.overflow}px`);
+      }
+      await progressCount.evaluate((element, value) => { element.textContent = value; }, originalCount);
     }
 
     for (const [name, target] of [
       ["Add task", panel.getByRole("button", { name: "Add task" })],
-      ["Add PRD", panel.getByRole("button", { name: "Add PRD" })],
+      ["Board options", panel.getByRole("button", { name: "Board options" })],
       ["Close tasks", closeButton],
-      ["Search tasks", searchField],
-      ["Filter", panel.getByRole("button", { name: "Filter" })],
+      ["Search tasks", panel.getByRole("button", { name: "Search tasks" })],
     ]) {
       const targetBox = await box(target);
       assert.ok(
@@ -2072,18 +2172,25 @@ try {
     const mobilePanelHeaderBorder = Number.parseFloat(
       await panel.locator("[data-tm-header]").evaluate((element) => getComputedStyle(element).borderBottomWidth),
     );
-    const addPrdBox = await box(panel.locator('[data-tm-add-prd="header"]'));
-    // The phone header is the comp's (mobile-r8 screen 06): 8px above and
-    // 10px below its 44px controls, and no hairline — the tab strip below
-    // is the seam.
-    near(mobilePanelHeaderBox.height, 62, `${width}px Tasks header height`);
-    assert.equal(mobilePanelHeaderBorder, 0, `${width}px Tasks header keeps a hairline the comp dropped`);
-    near(addPrdBox.y - mobilePanelHeaderBox.y, 8, `${width}px Add PRD top breathing room`);
+    const addTaskHeaderBox = await box(panel.locator('[data-tm-add-task="header"]'));
+    near(mobilePanelHeaderBox.height, 78, `${width}px Tasks header includes the 54px row and 24px fallback`);
+    assert.equal(mobilePanelHeaderBorder, 0, `${width}px Tasks header has no hairline or blur`);
+    near(addTaskHeaderBox.y - mobilePanelHeaderBox.y, 29, `${width}px Add task is centered in the 54px row`);
     near(
-      mobilePanelHeaderBox.y + mobilePanelHeaderBox.height - addPrdBox.y - addPrdBox.height,
-      10,
-      `${width}px Add PRD bottom breathing room`,
+      mobilePanelHeaderBox.y + mobilePanelHeaderBox.height - addTaskHeaderBox.y - addTaskHeaderBox.height,
+      5,
+      `${width}px Add task bottom breathing room`,
     );
+    near((await box(statusGroup)).y, mobilePanelHeaderBox.y + mobilePanelHeaderBox.height,
+      `${width}px status selector follows the fixed header`);
+    const workspace = page.locator("[data-workspace]");
+    await workspace.evaluate((element) => element.style.setProperty("--workspace-safe-area-top", "48px"));
+    const largerInset = Math.max(24, 48, 48 * 1.95 - 33);
+    near((await box(panel.locator("[data-tm-header]"))).height, 54 + largerInset,
+      `${width}px a larger device inset follows the reference blur line`);
+    near((await box(panel.locator('[data-tm-add-task="header"]'))).y - mobilePanelHeaderBox.y, largerInset + 5,
+      `${width}px Add task honors the larger device inset`);
+    await workspace.evaluate((element) => element.style.removeProperty("--workspace-safe-area-top"));
     // Add task collapses to its icon: the label is gone, the name is not.
     const addTaskHeader = panel.locator('[data-tm-add-task="header"]');
     assert.equal(await addTaskHeader.locator("[data-tm-add-task-label]").isVisible(), false,
@@ -2099,7 +2206,23 @@ try {
         targetBox.width >= 44 && targetBox.height >= 44,
         `${width}px sort target is ${targetBox.width}×${targetBox.height}, below 44×44`,
       );
+      assert.equal((await buttonStyle(sortButton)).fontSize, "14px",
+        `${width}px sort label is too small`);
     }
+    const mobileCard = panel.locator("[data-tm-task='3']");
+    assert.equal(await mobileCard.locator(".priority-label").evaluate((element) => getComputedStyle(element).fontSize), "12px",
+      `${width}px priority label matches the reference metadata size`);
+    const mobileID = await mobileCard.locator("[data-tm-card-id]").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        actual: Number.parseFloat(style.fontSize),
+        mono: Number.parseFloat(style.getPropertyValue("--type-mono-size")),
+        caption: Number.parseFloat(style.getPropertyValue("--type-caption-size")),
+        ratio: Number.parseFloat(style.getPropertyValue("--type-mono-xh-ratio")),
+      };
+    });
+    near(mobileID.actual, Math.min(mobileID.mono, mobileID.caption * mobileID.ratio),
+      `${width}px card id follows the mono size ceiling and x-height ratio`);
 
     const mobileHeadings = await panel.locator("[data-tm-column-title]").all();
     assert.equal(mobileHeadings.length, 3, `${width}px renders all three column headings`);
@@ -2150,10 +2273,10 @@ try {
       assert.equal(nameTypography.transform, "none", `${width}px segment name is sentence case`);
     }
     const selectedSegment = panel.locator('[data-tm-status-selector] button[aria-pressed="true"]');
-    assert.notEqual(
-      await selectedSegment.evaluate((el) => getComputedStyle(el).backgroundColor),
-      "rgba(0, 0, 0, 0)",
-      `${width}px the selected segment lost its wash`,
+    assert.equal(
+      await selectedSegment.evaluate((el) => getComputedStyle(el).borderBottomWidth),
+      "2px",
+      `${width}px the selected segment keeps its underline`,
     );
     // The column eyebrows leave on the phone — the segments already say it.
     for (const heading of mobileHeadings) {
@@ -2267,28 +2390,26 @@ try {
   );
   await doneScroller.evaluate((el) => { el.scrollTop = 80; });
   const doneDepth = await doneScroller.evaluate((el) => el.scrollTop);
+  await panel.getByRole("button", { name: "Search tasks" }).click();
   await search.fill("Shipped item 20");
-  await waitFor(
-    () => doneScroller.evaluate((el) => el.scrollTop === 0),
-    "390px a restrictive search clamps the visible Done lane",
-  );
+  await panel.locator("[data-tm-mobile-search-results] [data-tm-task='20']").waitFor();
+  assert.equal(await panel.locator("[data-tm-board]").isVisible(), false, "390px search replaces the lane grid");
   await search.fill("");
-  await waitFor(
-    () => panel.locator("[data-tm-task]").count().then((n) => n > 0),
-    "390px clearing search restores the cards",
-  );
+  await panel.locator("[data-tm-mobile-search-results] [data-tm-task='20']").waitFor();
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await panel.locator("[data-tm-status-selector]").isVisible(), true, "390px Cancel restores lane tabs");
   assert.equal(
     await doneScroller.evaluate((el) => el.scrollTop),
     doneDepth,
-    "390px clearing search preserves the Done lane scroll",
+    "390px Cancel preserves the Done lane scroll",
   );
-  await panel.getByRole("button", { name: "Filter" }).evaluate((el) => el.click());
+  await panel.getByRole("button", { name: "Board options" }).click();
+  await modals.getByRole("dialog", { name: "Board options" }).getByRole("button", { name: "All", exact: true }).click();
   assert.equal(
     await doneScroller.evaluate((el) => el.scrollTop),
     doneDepth,
-    "390px a full toolbar rerender preserves the Done lane scroll",
+    "390px board options preserve the Done lane scroll",
   );
-  await panel.getByRole("button", { name: "Filter" }).evaluate((el) => el.click());
 
   await setViewport({ width: 390, height: 480 }, "the keyboard-sized viewport");
   const shortViewport = await page.evaluate(() => ({
@@ -2326,7 +2447,7 @@ try {
     beforeDetail,
     "390px opening detail does not move the lane",
   );
-  await mobileDetail.getByRole("button", { name: "Close task" }).click();
+  await mobileDetail.getByRole("button", { name: "Tasks", exact: true }).click();
   assert.equal(
     await doneCard.evaluate((el) => document.activeElement === el),
     true,
@@ -2342,15 +2463,396 @@ try {
   await panel.locator("[data-tm-task='5']").evaluate((el) => el.click());
   const longTitleDetail = modals.getByRole("dialog", { name: "Task 5" });
   await longTitleDetail.waitFor();
-  // The loading dialog carries the same aria-label as the loaded one and puts
-  // the task id in .dialog-title, so waiting on the dialog alone can read the
-  // id where the title belongs. The id moves to .dialog-desc once the task
-  // arrives, which is the shape that means loaded.
-  await longTitleDetail.locator(".dialog-desc").waitFor();
-  assert.equal(await longTitleDetail.locator(".dialog-title").innerText(), LONG_TASK_TITLE);
-  await longTitleDetail.getByRole("button", { name: "Close task" }).click();
+  await longTitleDetail.locator(".tm-detail-title").waitFor();
+  assert.equal(await longTitleDetail.locator(".tm-detail-title").innerText(), LONG_TASK_TITLE);
+  await longTitleDetail.getByRole("button", { name: "Tasks", exact: true }).click();
 
-  assert.equal(socketOpens, 2, "only the initial and explicit replacement sockets opened");
+  // ---- mobile search, board options, Add, and pushed detail ----
+  await setViewport({ width: 390, height: 900 }, "the mobile interaction redesign", { reports: false });
+  const mobileWorkspace = page.locator("[data-workspace]");
+  await panel.getByRole("button", { name: "Search tasks" }).click();
+  const mobileToolbar = panel.locator("[data-tm-toolbar]");
+  const mobileToolbarBox = await box(mobileToolbar);
+  const mobileSearchBox = await box(search);
+  near(mobileToolbarBox.height, 45, "mobile search keeps the 45px reference row");
+  near(mobileSearchBox.height, 34, "mobile search fits a 34px field inside that row");
+  assert.ok(mobileSearchBox.y >= mobileToolbarBox.y && mobileSearchBox.y + mobileSearchBox.height <= mobileToolbarBox.y + mobileToolbarBox.height,
+    "the mobile search field is not clipped by its toolbar");
+  assert.equal(await search.evaluate((element) => getComputedStyle(element).borderTopWidth), "0px", "mobile search uses the flat reference field");
+  assert.equal(await search.evaluate((element) => getComputedStyle(element).fontSize), "16px", "mobile search uses body-sized text");
+  const mobileResults = panel.locator("[data-tm-mobile-search-results]");
+  assert.equal(await mobileResults.locator("[data-tm-task='2']").count(), 0, "empty search keeps the current lane");
+  assert.ok(await mobileResults.locator("[data-tm-task='3']").count() > 0, "empty search lists the current lane");
+  await search.fill("Wire");
+  await mobileResults.locator("[data-tm-task='2']").waitFor();
+  await mobileResults.locator("[data-tm-task='2.2']").waitFor();
+  assert.equal(await mobileResults.locator("[data-tm-task='2'] [data-tm-card-lane]").innerText(), "· In progress",
+    "cross-lane results name their lane");
+  await search.fill("no-task-has-this-title");
+  await mobileResults.getByText("No tasks match “no-task-has-this-title”", { exact: true }).waitFor();
+  await search.fill("e");
+  await mobileResults.evaluate((el) => { el.scrollTop = 200; });
+  await mobileResults.locator("[data-tm-task='2.2']").evaluate((el) => el.click());
+  const searchDetail = modals.getByRole("dialog", { name: "Task 2.2" });
+  await searchDetail.locator(".tm-detail-title").waitFor();
+  await searchDetail.getByRole("button", { name: "Search", exact: true }).waitFor();
+  await searchDetail.getByRole("button", { name: "Search", exact: true }).click();
+  assert.equal(await search.inputValue(), "e", "detail back restores the search query");
+  assert.equal(await mobileResults.evaluate((el) => el.scrollTop), 200, "detail back restores the result-list scroll position");
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  const openOptions = async () => {
+    await panel.getByRole("button", { name: "Board options" }).click();
+    const sheet = modals.getByRole("dialog", { name: "Board options" });
+    await sheet.waitFor();
+    return sheet;
+  };
+  let options = await openOptions();
+  const optionsBox = await box(options);
+  near(optionsBox.y + optionsBox.height, 900, "Board options reaches the viewport bottom");
+  const sortOptionsBox = await box(options.getByRole("group", { name: "Sort tasks" }));
+  const showOptionsBox = await box(options.getByRole("group", { name: "Show tasks" }));
+  near(sortOptionsBox.x + sortOptionsBox.width, showOptionsBox.x + showOptionsBox.width, "Sort and Show controls align on the right");
+  near(sortOptionsBox.x + sortOptionsBox.width, optionsBox.x + optionsBox.width - 20, "Board options keeps the reference trailing inset");
+  await page.keyboard.press("Escape");
+  assert.equal(await modals.getByRole("dialog", { name: "Board options" }).count(), 0, "Escape dismisses Board options");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-tm-board-options") !== null), true,
+    "Escape restores focus to the Board options trigger");
+  options = await openOptions();
+  await options.getByRole("button", { name: "Ready", exact: true }).click();
+  await panel.locator("[data-tm-task='4']").waitFor();
+  assert.equal(await panel.locator("[data-tm-task='3']").count(), 0, "Ready hides a task with an unfinished dependency");
+  options = await openOptions();
+  await options.getByRole("button", { name: "Blocked", exact: true }).click();
+  await panel.locator("[data-tm-task='3']").waitFor();
+  assert.equal(await panel.locator("[data-tm-task='4']").count(), 0, "Blocked hides a dependency-free task");
+  await setViewport({ width: 1400, height: 900 }, "desktop after a mobile Blocked filter");
+  await panel.locator("[data-tm-task='4']").waitFor();
+  assert.ok(await panel.locator("[data-tm-card]").count() > 1, "desktop restores the full board from a mobile filter");
+  await setViewport({ width: 390, height: 900 }, "mobile with the Blocked filter still active", { reports: false });
+  await panel.locator("[data-tm-task='3']").waitFor();
+  assert.equal(await panel.locator("[data-tm-task='4']").count(), 0, "mobile restores the active Blocked filter");
+  options = await openOptions();
+  await options.getByRole("button", { name: "All", exact: true }).click();
+  options = await openOptions();
+  await options.getByRole("button", { name: "Priority", exact: true }).click();
+  const priorityOrder = await panel.locator("[data-tm-column-scroll='To do'] [data-tm-card]").evaluateAll((cards) =>
+    cards.map((card) => card.getAttribute("data-tm-task")));
+  assert.ok(priorityOrder.indexOf("9") < priorityOrder.indexOf("4"), "priority sort places High before Low");
+  options = await openOptions();
+  await options.getByRole("button", { name: "ID", exact: true }).click();
+  options = await openOptions();
+  await options.getByRole("button", { name: "Add PRD" }).click();
+  const optionsPrd = modals.getByRole("dialog", { name: "Add PRD" });
+  await optionsPrd.waitFor();
+  await optionsPrd.getByRole("button", { name: "Close", exact: true }).click();
+  options = await openOptions();
+  await options.getByRole("button", { name: "Open prd.md" }).click();
+  await waitForPanelState(filesPanel, true, "Open prd.md opens Files");
+  await filesPanel.locator('[data-files-path=".taskmaster/docs/prd.md"]').waitFor();
+  await page.getByRole("button", { name: "Panels", exact: true }).evaluate((el) => el.click());
+  await page.getByRole("menuitem", { name: "Tasks", exact: true }).evaluate((el) => el.click());
+  await waitForPanelState(panel, true, "Tasks returns from prd.md");
+  prds = ["OTHER.md"];
+  await closeButton.click();
+  await waitForPanelState(panel, false, "Tasks closes before the noncanonical PRD check");
+  await page.getByRole("button", { name: "Panels", exact: true }).evaluate((el) => el.click());
+  await page.getByRole("menuitem", { name: "Tasks", exact: true }).evaluate((el) => el.click());
+  await waitForPanelState(panel, true, "Tasks reopens with the noncanonical PRD");
+  options = await openOptions();
+  await options.getByRole("button", { name: "Open OTHER.md" }).click();
+  await waitForPanelState(filesPanel, true, "the noncanonical PRD opens Files");
+  await filesPanel.locator('[data-files-path=".taskmaster/docs/OTHER.md"]').waitFor();
+  await page.getByRole("button", { name: "Panels", exact: true }).evaluate((el) => el.click());
+  await page.getByRole("menuitem", { name: "Tasks", exact: true }).evaluate((el) => el.click());
+  await waitForPanelState(panel, true, "Tasks returns from the noncanonical PRD");
+
+  await panel.getByRole("button", { name: "Add task" }).click();
+  const mobileAdd = modals.getByRole("dialog", { name: "Add task" });
+  await mobileAdd.waitFor();
+  const mobileAddBox = await box(mobileAdd);
+  near(mobileAddBox.y + mobileAddBox.height, 900, "New task reaches the viewport bottom");
+  const mobileAddHead = mobileAdd.locator("[data-tm-task-add-mobile-head]");
+  assert.equal(await mobileAddHead.isVisible(), true, "mobile Add uses the bottom-sheet top row");
+  const mobileAddHeadBox = await box(mobileAddHead);
+  const mobileCancelBox = await box(mobileAddHead.getByRole("button", { name: "Cancel", exact: true }));
+  const mobileSubmitBox = await box(mobileAddHead.getByRole("button", { name: "Add", exact: true }));
+  near(mobileCancelBox.x - mobileAddHeadBox.x, 12, "New task Cancel keeps its leading inset");
+  near(mobileAddHeadBox.x + mobileAddHeadBox.width - mobileSubmitBox.x - mobileSubmitBox.width, 16, "New task Add keeps its trailing inset");
+  near(mobileCancelBox.height, mobileSubmitBox.height, "New task actions share one height");
+  assert.equal(await mobileAdd.locator(".tm-add-group").count(), 1, "lane, priority, and dependencies form one Add group");
+  assert.equal(await mobileAdd.locator(".tm-add-group .tm-add-field").first().evaluate((element) => getComputedStyle(element).borderTopWidth), "0px",
+    "the Add group has no divider between lane and priority");
+  assert.equal(await mobileAdd.locator("[data-tm-task-details]").isVisible(), false, "mobile Add omits Details");
+  const mobileAddSubmit = mobileAddHead.getByRole("button", { name: "Add", exact: true });
+  assert.equal(await mobileAddSubmit.isDisabled(), true, "Add starts disabled");
+  await mobileAdd.getByLabel("Title").fill("   ");
+  assert.equal(await mobileAddSubmit.isDisabled(), true, "whitespace does not enable Add");
+  await mobileAdd.getByLabel("Title").fill("Mobile engine task");
+  assert.equal(await mobileAddSubmit.isDisabled(), false, "a non-whitespace title enables Add");
+  await mobileAdd.getByRole("button", { name: "In progress", exact: true }).click();
+  await mobileAdd.getByRole("button", { name: "High", exact: true }).click();
+  const mobileDependencies = mobileAdd.getByLabel("Depends on");
+  assert.equal(await mobileDependencies.getAttribute("inputmode"), null, "dependencies use the text keyboard");
+  await mobileDependencies.pressSequentially("1, 2.3");
+  await mobileAddSubmit.click();
+  await mobileAdd.waitFor({ state: "detached" });
+  const mobileInput = addedTasks[addedTasks.length - 1];
+  assert.deepEqual(mobileInput, {
+    title: "Mobile engine task",
+    description: "",
+    details: "",
+    priority: "high",
+    status: "in-progress",
+    dependencies: ["1", "2.3"],
+  });
+  const addedLane = panel.locator("[data-tm-status-selector] [data-tm-status='In progress']");
+  await addedLane.waitFor();
+  assert.equal(await addedLane.getAttribute("aria-pressed"), "true",
+    "Add switches to the selected lane");
+  const firstMobileCard = panel.locator("[data-tm-column-scroll='In progress'] [data-tm-card]").first();
+  const mobileAddedID = await firstMobileCard.getAttribute("data-tm-task");
+  assert.ok(mobileAddedID !== null && mobileAddedID !== "local", "the new engine-backed task heads its lane with a real ID");
+  assert.equal(await panel.locator(`[data-tm-task='${mobileAddedID}']`).count(), 1, "the engine ID is shown, never local");
+  options = await openOptions();
+  await options.getByRole("button", { name: "ID", exact: true }).click();
+  assert.equal(await panel.locator("[data-tm-column-scroll='In progress'] [data-tm-card]").first().getAttribute("data-tm-task"), "2",
+    "explicit ID sorting clears the arrival promotion");
+  await panel.getByRole("button", { name: "Add task" }).click();
+  const lowAdd = modals.getByRole("dialog", { name: "Add task" });
+  await lowAdd.getByLabel("Title").fill("Low priority arrival");
+  await lowAdd.getByRole("button", { name: "Low", exact: true }).click();
+  await lowAdd.locator("[data-tm-task-add-mobile-head]").getByRole("button", { name: "Add", exact: true }).click();
+  await lowAdd.waitFor({ state: "detached" });
+  options = await openOptions();
+  await options.getByRole("button", { name: "Priority", exact: true }).click();
+  assert.equal(await panel.locator("[data-tm-column-scroll='In progress'] [data-tm-card]").first().getAttribute("data-tm-task"), "2",
+    "priority sorting puts existing High work before the new Low task");
+
+  await setViewport({ width: 1400, height: 900 }, "desktop Add before a priority resize");
+  await panel.getByRole("button", { name: "Add task" }).click();
+  const resizeAdd = modals.getByRole("dialog", { name: "Add task" });
+  await resizeAdd.locator("select[data-tm-task-priority]").selectOption("high");
+  await resizeAdd.getByLabel("Title").fill("Priority after resize");
+  await setViewport({ width: 390, height: 900 }, "mobile priority after a desktop edit", { reports: false });
+  assert.equal(await resizeAdd.getByRole("button", { name: "High", exact: true }).getAttribute("aria-pressed"), "true",
+    "the mobile segments follow a desktop select change before another edit");
+  await resizeAdd.getByRole("button", { name: "Low", exact: true }).click();
+  await setViewport({ width: 1400, height: 900 }, "desktop priority after the mobile edit");
+  assert.equal(await resizeAdd.locator("select[data-tm-task-priority]").inputValue(), "low",
+    "the desktop select follows the authoritative priority after restoration");
+  await resizeAdd.locator(".dialog-foot [data-tm-task-add-submit]").click();
+  await resizeAdd.waitFor({ state: "detached" });
+  assert.equal(addedTasks[addedTasks.length - 1].priority, "low", "the visible mobile priority wins after resize");
+
+  await setViewport({ width: 390, height: 900 }, "phone lane before a desktop Add", { reports: false });
+  await panel.locator("[data-tm-status-selector] [data-tm-status='Done']").click();
+  await setViewport({ width: 1400, height: 900 }, "desktop Add after a phone lane");
+  await panel.getByRole("button", { name: "Add task" }).click();
+  const desktopLaneAdd = modals.getByRole("dialog", { name: "Add task" });
+  await desktopLaneAdd.getByLabel("Title").fill("Desktop lane reset");
+  await desktopLaneAdd.locator(".dialog-foot [data-tm-task-add-submit]").click();
+  await desktopLaneAdd.waitFor({ state: "detached" });
+  assert.equal(addedTasks[addedTasks.length - 1].status, undefined, "a desktop Add keeps the pending default");
+  assert.equal(await panel.locator("[data-tm-column-scroll='To do'] [data-tm-card]").first().getAttribute("data-tm-task"), "9",
+    "desktop creation does not inherit a mobile arrival promotion");
+
+  await setViewport({ width: 390, height: 900 }, "mobile pushed detail", { reports: false });
+  await panel.locator("[data-tm-status-selector] [data-tm-status='In progress']").click();
+  await panel.locator("[data-tm-task='2']").click();
+  const pushedDetail = modals.getByRole("dialog", { name: "Task 2" });
+  await pushedDetail.locator(".tm-detail-title").waitFor();
+  for (const inset of [47, 59]) {
+    await mobileWorkspace.evaluate((element, value) => element.style.setProperty("--workspace-safe-area-top", `${value}px`), inset);
+    const top = await pushedDetail.locator("[data-tm-mobile-detail-head]").evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
+    near(top, Math.max(24, inset, inset * 1.95 - 33), `mobile detail honors the ${inset}px inset`, 1);
+  }
+  await mobileWorkspace.evaluate((element) => element.style.removeProperty("--workspace-safe-area-top"));
+  await pushedDetail.getByRole("button", { name: "Tasks", exact: true }).waitFor();
+  const dependsSection = pushedDetail.locator(".tm-detail-section").filter({ hasText: "Depends on" });
+  assert.equal(await dependsSection.locator("[data-tm-detail-dep='1']").count(), 1, "a known dependency is navigable");
+  assert.equal(await dependsSection.locator("[data-tm-detail-dep='999']").count(), 0, "an unknown dependency is not a dead link");
+  assert.match(await pushedDetail.innerText(), /999/, "the unknown dependency remains visible");
+  await dependsSection.locator("[data-tm-detail-dep='1']").click();
+  const dependencyDetail = modals.getByRole("dialog", { name: "Task 1" });
+  await dependencyDetail.locator(".tm-detail-title").waitFor();
+  await dependencyDetail.getByRole("button", { name: "2", exact: true }).waitFor();
+  assert.match(await dependencyDetail.locator(".tm-detail-section").filter({ hasText: "Unblocks" }).innerText(), /Unblocks/i, "the dependency shows its unblocked tasks");
+  assert.match(await dependencyDetail.innerText(), /Wire the provider descriptor/, "Unblocks names the originating task");
+  await dependencyDetail.getByRole("button", { name: "2", exact: true }).click();
+  await pushedDetail.locator(".tm-detail-title").waitFor();
+  await pushedDetail.getByRole("button", { name: "More task actions" }).click();
+  await pushedDetail.getByRole("button", { name: "Close task" }).click();
+  assert.equal(await modals.getByRole("dialog", { name: "Task 2" }).count(), 0, "detail actions close the pushed screen");
+
+  tasks = {
+    ...tasks,
+    master: {
+      ...tasks.master,
+      tasks: tasks.master.tasks.map((task) => task.id === 2
+        ? { ...task, description: Array.from({ length: 300 }, (_, i) => `Long detail paragraph ${i}. The header must remain reachable while this content scrolls.`).join("\n\n") }
+        : task),
+    },
+  };
+  await setViewport({ width: 390, height: 480 }, "a long mobile detail", { reports: false });
+  await panel.locator("[data-tm-task='2']").click();
+  const longDetail = modals.getByRole("dialog", { name: "Task 2" });
+  await longDetail.locator(".tm-detail-title").waitFor();
+  const longHeaderBefore = await box(longDetail.locator("[data-tm-mobile-detail-head]"));
+  await longDetail.evaluate((el) => { el.scrollTop = 400; });
+  const longHeaderAfter = await box(longDetail.locator("[data-tm-mobile-detail-head]"));
+  near(longHeaderAfter.y, longHeaderBefore.y, "the detail header stays fixed while the outer dialog is scrolled");
+  const longScroll = await longDetail.locator("[data-tm-mobile-detail-scroll]").evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+  }));
+  assert.ok(longScroll.scrollHeight > longScroll.clientHeight, "long detail content scrolls only inside its content region");
+  near((await box(longDetail)).height, 480, "the mobile detail wrapper is constrained to the viewport");
+  await longDetail.getByRole("button", { name: "Tasks", exact: true }).click();
+  await setViewport({ width: 390, height: 900 }, "the restored mobile viewport", { reports: false });
+
+  for (const inset of [47, 59]) {
+    await mobileWorkspace.evaluate((element, value) => element.style.setProperty("--workspace-safe-area-top", `${value}px`), inset);
+    const titleBox = await box(panel.locator("[data-tm-header] .chrome-title"));
+    const addTaskBox = await box(panel.locator('[data-tm-add-task="header"]'));
+    near(titleBox.y + titleBox.height / 2, addTaskBox.y + addTaskBox.height / 2,
+      `the Tasks title and header actions share one vertical center at ${inset}px`, 1);
+  }
+  await mobileWorkspace.evaluate((element) => element.style.removeProperty("--workspace-safe-area-top"));
+
+  const firstResize = await context.newPage();
+  await firstResize.setViewportSize({ width: 390, height: 900 });
+  await firstResize.goto(page.url(), { waitUntil: "domcontentloaded" });
+  await firstResize.getByRole("button", { name: "Panels", exact: true }).click();
+  await firstResize.getByRole("menuitem", { name: "Tasks", exact: true }).click();
+  await firstResize.locator('[data-region="tasks"][data-open="true"]').waitFor();
+  await firstResize.getByRole("button", { name: "Board options" }).click();
+  await firstResize.getByRole("dialog", { name: "Board options" }).getByRole("button", { name: "Blocked", exact: true }).click();
+  await firstResize.locator("[data-tm-task='3']").waitFor();
+  await firstResize.setViewportSize({ width: 1400, height: 900 });
+  await firstResize.locator("[data-tm-task='4']").waitFor();
+  assert.ok(await firstResize.locator("[data-tm-card]").count() > 1, "the first mobile-to-desktop resize restores the full board");
+
+  await firstResize.getByRole("button", { name: "Filter", exact: true }).click();
+  await firstResize.getByRole("checkbox", { name: "Low", exact: true }).uncheck();
+  assert.equal(await firstResize.locator("[data-tm-task='4']").count(), 0, "desktop hides the filtered priority");
+  await firstResize.getByRole("button", { name: "Filter", exact: true }).click();
+  await firstResize.setViewportSize({ width: 390, height: 900 });
+  await firstResize.getByRole("button", { name: "Board options" }).click();
+  await firstResize.getByRole("dialog", { name: "Board options" }).getByRole("button", { name: "All", exact: true }).click();
+  await firstResize.locator("[data-tm-task='4']").waitFor();
+  assert.equal(await firstResize.locator("[data-tm-task='4']").count(), 1, "mobile does not retain a hidden desktop priority filter");
+
+  await firstResize.getByRole("button", { name: "Add task" }).click();
+  const firstResizeAdd = firstResize.getByRole("dialog", { name: "Add task" });
+  await firstResizeAdd.getByLabel("Title").fill("Mobile to desktop order");
+  await firstResizeAdd.locator("[data-tm-task-add-mobile-head]").getByRole("button", { name: "Add", exact: true }).click();
+  await firstResizeAdd.waitFor({ state: "detached" });
+  const addedID = await firstResize.locator("[data-tm-column-scroll='To do'] [data-tm-card]").first().getAttribute("data-tm-task");
+  assert.ok(addedID !== null, "mobile Add receives an engine-backed id");
+  await firstResize.setViewportSize({ width: 1400, height: 900 });
+  const orderedCards = firstResize.locator("[data-tm-column-scroll='To do'] [data-tm-card]");
+  await waitFor(async () => await orderedCards.first().getAttribute("data-tm-task") === "2.2",
+    "desktop restores ID order after a mobile Add");
+  assert.equal(await orderedCards.last().getAttribute("data-tm-task"), addedID, "the new task returns to its sorted position");
+
+  await firstResize.locator('[data-tm-sort="status"]').click();
+  await firstResize.locator('[data-tm-sort="status"]').click();
+  await firstResize.setViewportSize({ width: 390, height: 900 });
+  await firstResize.getByRole("button", { name: "Board options" }).click();
+  const crossedSort = firstResize.getByRole("dialog", { name: "Board options" });
+  assert.equal(await crossedSort.locator('[data-tm-mobile-sort="status"]').getAttribute("aria-pressed"), "true",
+    "mobile represents the desktop Status sort");
+  assert.equal(await crossedSort.locator('[data-tm-mobile-sort="id"]').getAttribute("aria-pressed"), "false");
+  assert.equal(await crossedSort.locator('[data-tm-mobile-sort="priority"]').getAttribute("aria-pressed"), "false");
+  assert.equal((await crossedSort.locator("[data-tm-mobile-sort-direction]").innerText()).trim(), "↓",
+    "mobile shows the inherited descending direction");
+  await crossedSort.locator('[data-tm-mobile-sort="id"]').click();
+  await firstResize.setViewportSize({ width: 1400, height: 900 });
+
+  await firstResize.getByRole("textbox", { name: "Search tasks" }).fill("no-task-has-this-title");
+  await firstResize.setViewportSize({ width: 390, height: 900 });
+  const carriedSearch = firstResize.getByRole("textbox", { name: "Search tasks" });
+  assert.equal(await carriedSearch.inputValue(), "no-task-has-this-title", "mobile exposes the active desktop query");
+  await firstResize.locator("[data-tm-mobile-search-results]").getByText("No tasks match “no-task-has-this-title”", { exact: true }).waitFor();
+  await firstResize.getByRole("button", { name: "Cancel", exact: true }).click();
+  await firstResize.locator("[data-tm-task='4']").waitFor();
+  assert.equal(await carriedSearch.isVisible(), false, "Cancel closes mobile search and restores the lane board");
+  await firstResize.close();
+
+  tasks = {
+    ...tasks,
+    master: {
+      ...tasks.master,
+      tasks: [...tasks.master.tasks, ...Array.from({ length: 50 }, (_, index) => ({
+        id: 1000 + index,
+        title: `Scroll fixture ${index}`,
+        status: "pending",
+      }))],
+    },
+  };
+  const arrival = await context.newPage();
+  await arrival.setViewportSize({ width: 390, height: 900 });
+  await arrival.goto(origin, { waitUntil: "domcontentloaded" });
+  await arrival.getByRole("button", { name: "Panels", exact: true }).click();
+  await arrival.getByRole("menuitem", { name: "Tasks", exact: true }).click();
+  await waitForPanelState(arrival.locator('[data-region="tasks"]'), true, "the same-lane Tasks panel opens");
+  const arrivalScroller = arrival.locator("[data-tm-column-scroll='To do']");
+  await arrivalScroller.waitFor();
+  await arrival.locator("[data-tm-task='1049']").waitFor();
+  await arrivalScroller.evaluate(async (element) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    element.scrollTop = 600;
+  });
+  assert.ok(await arrivalScroller.evaluate((element) => element.scrollTop) > 0, "the same-lane fixture is scrolled");
+  await arrival.getByRole("button", { name: "Add task" }).click();
+  const arrivalAdd = arrival.getByRole("dialog", { name: "Add task" });
+  await arrivalAdd.getByLabel("Title").fill("Visible same-lane arrival");
+  await arrivalAdd.locator("[data-tm-task-add-mobile-head]").getByRole("button", { name: "Add", exact: true }).click();
+  await arrivalAdd.waitFor({ state: "detached" });
+  near(await arrivalScroller.evaluate((element) => element.scrollTop), 0, "a same-lane arrival resets the visible scroller", 1);
+  const arrivalID = await arrivalScroller.locator("[data-tm-card]").first().getAttribute("data-tm-task");
+  assert.ok(arrivalID !== null, "the same-lane arrival has an engine-backed id");
+  const arrivalVisible = await arrivalScroller.locator(`[data-tm-task='${arrivalID}']`).evaluate((element) => {
+    const scroller = element.closest("[data-tm-column-scroll]");
+    const cardBox = element.getBoundingClientRect();
+    const scrollerBox = scroller.getBoundingClientRect();
+    return cardBox.top >= scrollerBox.top && cardBox.bottom <= scrollerBox.bottom;
+  });
+  assert.equal(arrivalVisible, true, "the new same-lane card is visible after Add");
+  await arrival.close();
+
+  const phonePreview = await context.newPage();
+  await phonePreview.goto(`${origin}/preview.html?frame=phone&panel=tasks`, { waitUntil: "domcontentloaded" });
+  const narrowHeaders = phonePreview.locator('[data-viewport="narrow"] [data-tm-column-headers]');
+  await narrowHeaders.waitFor({ state: "attached" });
+  assert.equal(await narrowHeaders.isVisible(), false, "a phone frame inside the wide preview hides desktop lane headers");
+  const narrowHeader = phonePreview.locator('[data-viewport="narrow"] [data-tm-header]');
+  assert.equal(await narrowHeader.locator("[data-tm-mobile-search]").isVisible(), true, "the framed phone shows Search tasks");
+  assert.equal(await narrowHeader.locator("[data-tm-board-options]").isVisible(), true, "the framed phone shows Board options");
+  assert.equal(await narrowHeader.locator('[data-tm-add-prd="header"]').isVisible(), false, "the framed phone hides desktop Add PRD");
+  assert.equal(await narrowHeader.locator('[data-tm-add-task="header"]').isVisible(), true, "the framed phone keeps Add task visible");
+  await narrowHeader.locator("[data-tm-mobile-search]").evaluate((element) => element.click());
+  const narrowPanel = phonePreview.locator('[data-viewport="narrow"] [data-region="tasks"]');
+  assert.equal(await narrowPanel.locator("[data-tm-mobile-search-cancel]").isVisible(), true, "the framed phone shows mobile search Cancel");
+  near((await box(narrowPanel.locator("[data-tm-search]"))).height, 34, "the framed phone uses the unclipped search field");
+  await narrowPanel.locator("[data-tm-mobile-search-cancel]").evaluate((element) => element.click());
+  await narrowPanel.locator("[data-tm-task='3']").evaluate((element) => element.click());
+  const narrowDetail = phonePreview.getByRole("dialog", { name: "Task 3" });
+  await narrowDetail.locator(".tm-detail-title").waitFor();
+  assert.equal(await narrowDetail.locator("[data-tm-mobile-detail]").isVisible(), true, "the framed phone shows mobile detail");
+  assert.equal(await narrowDetail.locator("[data-tm-detail-desktop]").isVisible(), false, "the framed phone hides duplicate desktop detail");
+  await narrowDetail.getByRole("button", { name: "Tasks", exact: true }).evaluate((element) => element.click());
+  await narrowHeader.locator('[data-tm-add-task="header"]').evaluate((element) => element.click());
+  const narrowAdd = phonePreview.getByRole("dialog", { name: "Add task" });
+  await narrowAdd.waitFor();
+  assert.equal(await narrowAdd.getByRole("group", { name: "Lane" }).isVisible(), true, "the framed phone shows the Lane control");
+  assert.equal(await narrowAdd.getByRole("group", { name: "Priority" }).isVisible(), true, "the framed phone shows the Priority control");
+  assert.equal(await narrowAdd.locator("[data-tm-task-dependencies]").isVisible(), true, "the framed phone shows Depends on");
+  await narrowAdd.getByRole("button", { name: "Cancel", exact: true }).evaluate((element) => element.click());
+  await phonePreview.close();
+
+  assert.equal(socketOpens, 3, "only the initial, replacement, and automatic reclaim sockets opened");
   assert.deepEqual(pageErrors, [], "no uncaught page errors");
   console.log("tasks-panel probe: all assertions passed");
   await context.close();

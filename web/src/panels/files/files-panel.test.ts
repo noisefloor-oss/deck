@@ -155,12 +155,15 @@ function pickedFile(name: string, body: string): File {
 function deferred<T>(): {
   promise: Promise<T>;
   resolve: (value: T) => void;
+  reject: (reason: Error) => void;
 } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 // ---- paths and the root boundary ----
@@ -1665,6 +1668,20 @@ async function shellShowing(file: FileEntry, api?: FileApiClient) {
   return { m, box, panel };
 }
 
+function retainImage(panel: FilesPanel, m: FilesPanelModel, type = "image/png"): void {
+  const retained = {
+    src: imageSrcOf(m),
+    el: null as unknown as HTMLImageElement,
+    blob: new Blob(["original image"], { type }),
+  };
+  (panel as unknown as { image: typeof retained }).image = retained;
+  panel.render();
+}
+
+function invokeCopy(panel: FilesPanel): Promise<void> {
+  return (panel as unknown as { copy: () => Promise<void> }).copy();
+}
+
 test("the panel's controls carry their accessible names and are real buttons", async () => {
   const { box } = await shellShowing(entry("README.md"));
   const html = box.html();
@@ -1755,6 +1772,189 @@ test("viewer actions expose verb-first hints", async () => {
   // The copy names what moves - the panel - rather than calling it a
   // preview, which is the one thing that does not change size.
   assert.ok(html.includes('data-hint="Expand the panel to fill the window"'), "the expand control exposes its hint");
+});
+
+test("copy text sits left of download with its own accessible name and hint", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async () => {} } },
+  });
+  try {
+    const { box } = await shellShowing(entry("README.md"));
+    const html = box.html();
+    assert.ok(html.indexOf("data-files-copy") < html.indexOf("data-files-download"), "copy precedes download");
+    assert.ok(html.includes('aria-label="Copy text"'));
+    assert.ok(html.includes('data-hint="Copy all text"'));
+    assert.ok(html.includes('data-focus-key="copy"'));
+  } finally {
+    if (previous === undefined) delete (globalThis as unknown as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", previous);
+  }
+});
+
+test("copy image sits left of download after a successful decode", async () => {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousClipboardItem = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");
+  class Item {
+    static supports(type: string): boolean {
+      return type === "image/png";
+    }
+  }
+  Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: Item });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { write: async () => {} } },
+  });
+  try {
+    const { api } = fakeFileApi();
+    const m = model(api);
+    await m.activate(entry("home.png"));
+    m.imageDecoded(imageSrcOf(m), 640, 480, false);
+    const box = stubContainer();
+    const panel = new FilesPanel(box.el, m);
+    retainImage(panel, m);
+    const html = box.html();
+    assert.ok(html.includes('aria-label="Copy image"'));
+    assert.ok(html.indexOf("data-files-copy") < html.indexOf("data-files-download"));
+  } finally {
+    if (previousNavigator === undefined) delete (globalThis as unknown as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", previousNavigator);
+    if (previousClipboardItem === undefined) delete (globalThis as unknown as { ClipboardItem?: unknown }).ClipboardItem;
+    else Object.defineProperty(globalThis, "ClipboardItem", previousClipboardItem);
+  }
+});
+
+test("an unsupported image clipboard is explained without a base64 fallback", async () => {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousClipboardItem = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");
+  Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: undefined });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { write: async () => { throw new Error("must not be called"); } } },
+  });
+  try {
+    const { api } = fakeFileApi();
+    const m = model(api);
+    await m.activate(entry("home.png"));
+    m.imageDecoded(imageSrcOf(m), 640, 480, false);
+    const box = stubContainer();
+    const panel = new FilesPanel(box.el, m);
+    const html = box.html();
+    assert.ok(html.includes('aria-label="Copy image unavailable"'));
+    assert.ok(html.includes('data-hint="Image copy unavailable in this browser"'));
+    assert.ok(html.includes("disabled"));
+    panel.dispose();
+  } finally {
+    if (previousNavigator === undefined) delete (globalThis as unknown as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", previousNavigator);
+    if (previousClipboardItem === undefined) delete (globalThis as unknown as { ClipboardItem?: unknown }).ClipboardItem;
+    else Object.defineProperty(globalThis, "ClipboardItem", previousClipboardItem);
+  }
+});
+
+test("an image MIME the clipboard rejects is unavailable even when the API exists", async () => {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousClipboardItem = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");
+  class Item {
+    static supports(): boolean {
+      return false;
+    }
+  }
+  Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: Item });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { write: async () => { throw new Error("must not be called"); } } },
+  });
+  try {
+    const { api } = fakeFileApi();
+    const m = model(api);
+    await m.activate(entry("home.jpg"));
+    m.imageDecoded(imageSrcOf(m), 640, 480, false);
+    const box = stubContainer();
+    const panel = new FilesPanel(box.el, m);
+    retainImage(panel, m, "image/jpeg");
+    assert.ok(box.html().includes('aria-label="Copy image unavailable"'));
+    assert.ok(box.html().includes('data-hint="Image copy unavailable in this browser"'));
+    assert.match(box.html(), /data-files-copy[^>]*disabled/);
+    panel.dispose();
+  } finally {
+    if (previousNavigator === undefined) delete (globalThis as unknown as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", previousNavigator);
+    if (previousClipboardItem === undefined) delete (globalThis as unknown as { ClipboardItem?: unknown }).ClipboardItem;
+    else Object.defineProperty(globalThis, "ClipboardItem", previousClipboardItem);
+  }
+});
+
+test("copy completion is fenced across navigation, rejection, close, and reset timers", async () => {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const writes: { text: string; pending: ReturnType<typeof deferred<void>> }[] = [];
+  const timers: (() => void)[] = [];
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: (text: string) => {
+          const pending = deferred<void>();
+          writes.push({ text, pending });
+          return pending.promise;
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { setTimeout: (callback: () => void) => timers.push(callback) },
+  });
+  try {
+    const { m, box, panel } = await shellShowing(entry("README.md"));
+    const first = invokeCopy(panel);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0]!.text, "alpha\nbeta\n");
+    assert.ok(box.html().includes('aria-label="Copying"'));
+
+    await m.activate(entry("docs/architecture.md"));
+    panel.render();
+    writes[0]!.pending.resolve();
+    await first;
+    assert.ok(box.html().includes('aria-label="Copy text"'), "a late success cannot strand the next file");
+
+    const rejected = invokeCopy(panel);
+    writes[1]!.pending.reject(new Error("denied"));
+    await rejected;
+    assert.ok(box.html().includes('aria-label="Copy failed"'));
+
+    const copied = invokeCopy(panel);
+    writes[2]!.pending.resolve();
+    await copied;
+    assert.ok(box.html().includes('aria-label="Copied"'));
+    assert.equal(timers.length, 1);
+
+    const overlapping = invokeCopy(panel);
+    timers[0]!();
+    assert.equal(writes.length, 4, "a stale timer cannot unlock another concurrent write");
+    assert.ok(box.html().includes('aria-label="Copying"'));
+
+    panel.close();
+    writes[3]!.pending.resolve();
+    await overlapping;
+    assert.equal(box.html().includes("data-files-copy"), false, "closing invalidates the pending completion");
+
+    await m.openFile("docs/architecture.md");
+    panel.render();
+    const afterClose = invokeCopy(panel);
+    assert.equal(writes.length, 5, "a later file can copy after a pending operation was closed");
+    writes[4]!.pending.reject(new Error("denied again"));
+    await afterClose;
+    assert.ok(box.html().includes('aria-label="Copy failed"'));
+    panel.dispose();
+  } finally {
+    if (previousNavigator === undefined) delete (globalThis as unknown as { navigator?: unknown }).navigator;
+    else Object.defineProperty(globalThis, "navigator", previousNavigator);
+    if (previousWindow === undefined) delete (globalThis as unknown as { window?: unknown }).window;
+    else Object.defineProperty(globalThis, "window", previousWindow);
+  }
 });
 
 test("the header exposes the upload and breadcrumb hints and carries no nested data-hints", async () => {

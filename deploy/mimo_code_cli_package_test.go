@@ -13,9 +13,9 @@ func TestDockerfilePinsMimoCodeCLI(t *testing.T) {
 	}
 	dockerfile := string(raw)
 	for _, required := range []string{
-		"ARG MIMO_VERSION=0.1.17",
-		"ARG MIMO_SHA256_AMD64=92b0d0e5e7cc93691a072aa34a6496d01799e84ae0f13f369cdc14a07a35d66a",
-		"ARG MIMO_SHA256_ARM64=c7685012abae6ab63e1b38ba52666ea8bac4a0fd33e2b86bd8ea2de726b80a43",
+		"ARG MIMO_VERSION=0.1.18",
+		"ARG MIMO_SHA256_AMD64=ffbf03d12028d3989a6b61ad74e0f5751e85b114cf70c2a16a5712c298d1bb7d",
+		"ARG MIMO_SHA256_ARM64=ff608a85492584889a00e036c883fae6b9fab5a86582ef108b38a136de7c4bf7",
 		`"@mimo-ai/cli@${MIMO_VERSION}"`,
 		`test "$(mimo --version)" = "${MIMO_VERSION}"`,
 		"mimo --help >/tmp/mimo-help 2>&1",

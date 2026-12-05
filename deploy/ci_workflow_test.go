@@ -39,7 +39,7 @@ func TestFastChecksWorkflowContract(t *testing.T) {
 		if !ok {
 			t.Fatalf("fast checks workflow has no %s job", jobName)
 		}
-		assertRunnerName(t, jobName, job, hostedCIRunner)
+		assertRunnerName(t, jobName, job, fastCIRunner)
 		assertJobHasStep(t, jobName, job, "Check out source")
 	}
 	gate, ok := jobs["fast-checks"].(map[string]any)
@@ -298,7 +298,7 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 	if !ok {
 		t.Fatal("release acceptance workflow has no portable-checks job")
 	}
-	assertRunnerName(t, "portable-checks", portableJob, privateCIRunner)
+	assertRunnerName(t, "portable-checks", portableJob, hostedCIRunner)
 	assertJobLacksStep(t, "portable-checks", portableJob, "Reconcile M1 runner watchdog")
 	assertJobHasStep(t, "portable-checks", portableJob, "Test and build frontend")
 	assertJobHasStep(t, "portable-checks", portableJob, "Select the native acceptance runner")
@@ -353,7 +353,6 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 	if !ok {
 		t.Fatal("release acceptance workflow has no bwrap-proof job")
 	}
-	assertRunnerName(t, "bwrap-proof", bwrapProof, "ubuntu-24.04")
 	for _, step := range []string{
 		"Check out source",
 		"Prove the pinned Bubblewrap executable identity",
@@ -371,7 +370,7 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 	if !ok {
 		t.Fatal("release acceptance workflow has no native-linux-amd64 certification job")
 	}
-	assertRunnerName(t, "native-linux-amd64", gate, privateCIRunner)
+	assertRunnerName(t, "native-linux-amd64", gate, hostedCIRunner)
 	assertJobHasStep(t, "native-linux-amd64", gate, "Certify selected native backend")
 	gateNeeds, ok := gate["needs"].([]any)
 	if !ok || len(gateNeeds) != 3 {
@@ -385,7 +384,7 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 		"deploy/select-native-runner.sh",
 		`group: release-acceptance-${{ github.event_name == 'push' && 'push' || github.run_id }}`,
 		`test "${BWRAP_RESULT}" = success`,
-		"NOISEDECK_NATIVE_BACKEND: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'github' || inputs.native_backend || vars.NOISEDECK_NATIVE_BACKEND || 'self-hosted' }}",
+		"NOISEDECK_NATIVE_BACKEND: ${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'github' || inputs.native_backend || vars.NOISEDECK_NATIVE_BACKEND || 'github' }}",
 		"fromJSON(needs.portable-checks.outputs.native_runner)",
 		"useblacksmith/setup-docker-builder@9309da73a81f66976a6d750572e221508b1e2682",
 		`max-cache-size-mb: "5120"`,
@@ -723,7 +722,7 @@ func TestJailProbeGate(t *testing.T) {
 	if !ok {
 		t.Fatal("fast workflow has no jail-probe job")
 	}
-	assertRunnerName(t, "jail-probe", job, hostedCIRunner)
+	assertRunnerName(t, "jail-probe", job, fastCIRunner)
 	assertJobHasStep(t, "jail-probe", job, "Run the hostile probe inside the real jail with canary credentials")
 	text := string(raw)
 	for _, required := range []string{"GH_TOKEN: canary-not-a-token", "NOISE_REVIEW_PRIVATE_KEY: canary-not-a-key", "OPENAI_API_KEY=sk-canary-",

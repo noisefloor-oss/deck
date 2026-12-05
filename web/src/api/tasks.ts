@@ -67,6 +67,8 @@ export interface AddTaskInput {
   description: string;
   details: string;
   priority: "high" | "medium" | "low";
+  status?: "pending" | "in-progress" | "done";
+  dependencies?: string[];
 }
 
 export interface AddTaskResult {

@@ -19,14 +19,13 @@ class PreflightTests(unittest.TestCase):
         def fetch(path, pages):
             if "/compare/" in path: return {"status": "ahead"}
             if path.endswith("commits/main"): return {"sha": "b" * 40}
-            if pages: return [{"workflow_runs": [], "runners": []}]
+            if pages: return [{"workflow_runs": []}]
             if "actions/workflows" in path: return {"state": "disabled_manually"}
             return {"private": True}
         report = module.inspect(self.manifest(), fetch)
         self.assertFalse(report["ready"])
         self.assertTrue(report["main_advanced"])
         self.assertEqual(len([b for b in report["blockers"] if "no current successful" in b]), 3)
-        self.assertEqual(len([b for b in report["blockers"] if "no online native" in b]), 2)
 
     def test_other_heads_repositories_branches_cannot_supply_evidence(self):
         run = dict(id=1, event="workflow_dispatch", head_sha="a" * 40, head_branch="main", path=".github/workflows/ci-fast.yaml", head_repository={"full_name": "private/deck"})
@@ -37,21 +36,6 @@ class PreflightTests(unittest.TestCase):
     def test_latest_failure_supersedes_earlier_success(self):
         run = dict(id=1, event="workflow_dispatch", head_sha="a" * 40, head_branch="main", path=".github/workflows/ci-fast.yaml", head_repository={"full_name": "private/deck"}, conclusion="success")
         self.assertEqual(module.matching_run([run, dict(run, id=2, conclusion="failure")], "private/deck", "a"*40, "ci-fast.yaml")["conclusion"], "failure")
-
-    def test_selected_org_group_contributes_only_eligible_runners(self):
-        def fetch(path, pages):
-            if "/compare/" in path: return {"status": "identical"}
-            if path.endswith("commits/main"): return {"sha": "a" * 40}
-            if "/runner-groups?" in path: return [{"runner_groups": [dict(id=1, visibility="selected"), dict(id=2, visibility="selected")]}]
-            if "/runner-groups/1/repositories" in path: return [{"repositories": [{"full_name": "private/deck"}]}]
-            if "/runner-groups/2/repositories" in path: return [{"repositories": [{"full_name": "other/deck"}]}]
-            if "/runner-groups/2/runners" in path: self.fail("ineligible group must not contribute runners")
-            if "/runner-groups/1/runners" in path:
-                return [{"runners": [dict(name="native-"+arch, status="online", labels=[dict(name=n) for n in ("self-hosted", "Linux", arch, "native-linux")]) for arch in ("ARM64", "X64")]}]
-            if pages: return [{"workflow_runs": [], "runners": []}]
-            return {"private": True, "state": "active"}
-        report = module.inspect(self.manifest(), fetch)
-        self.assertFalse(any("no online native" in b for b in report["blockers"]))
 
     def test_selective_pr_cannot_qualify_candidate(self):
         run = dict(id=1, event="pull_request", head_sha="a"*40, head_branch="main", path=".github/workflows/ci-fast.yaml", head_repository={"full_name":"private/deck"})
@@ -155,8 +139,8 @@ class PreflightTests(unittest.TestCase):
             if "/actions/workflows/" in path and pages:
                 workflow = path.split("/actions/workflows/")[1].split("/")[0]
                 return [{"workflow_runs": [dict(id=42, run_attempt=1, event="workflow_dispatch", head_sha="a"*40, head_branch="main", path=".github/workflows/"+workflow, head_repository={"full_name":"private/deck"}, status="completed", conclusion="success")]}]
-            if "/actions/runners?" in path:
-                return [{"runners": [dict(status="online", labels=[dict(name=n) for n in ("self-hosted", "Linux", arch, "native-linux")]) for arch in ("ARM64", "X64")]}]
+            if "/actions/runners" in path or "runner-groups" in path:
+                self.fail("hosted release qualification must not depend on self-hosted runner inventory")
             if pages: return []
             return {"private": True, "state": "active"}
         with patch.object(module, "publication_proof", return_value=None):

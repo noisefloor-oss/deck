@@ -88,8 +88,11 @@ try {
     const images = [];
     await page.route("**/*", (route) => {
       const request = route.request();
-      if (request.resourceType() === "image" || request.method() === "HEAD") {
-        images.push(`${request.method()} ${new URL(request.url()).pathname}`);
+      const pathname = new URL(request.url()).pathname;
+      const imageSource = request.resourceType() === "image" ||
+        (request.resourceType() === "fetch" && (/\.png$/.test(pathname) || pathname.startsWith("/fixture-images/")));
+      if (imageSource || request.method() === "HEAD") {
+        images.push(`${request.method()} ${pathname}`);
       }
       for (const [pattern, answer] of routes) {
         if (pattern.test(request.url())) return answer(route);
@@ -239,7 +242,7 @@ try {
       document.querySelector("[data-files-viewer-status]")?.textContent?.includes("393 × 852"));
     const after = await img.getAttribute("src");
     assert.notEqual(after, before, "the replaced file is loaded under a new source");
-    assert.ok(after.startsWith("blob:"), `the viewer shows the stored bytes: ${after}`);
+    assert.ok(after.startsWith("data:image/png;base64,"), `the viewer shows the stored bytes under the production CSP: ${after}`);
     assert.match(await status(panel), /^PNG · 393 × 852 · 3\.1 KB · modified < 1m ago$/,
       "the footer's facts and the pixels are the same generation");
     const frame = await box(panel.locator("[data-files-image-frame]"));

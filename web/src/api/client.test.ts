@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ApiError,
@@ -463,6 +463,8 @@ test("addTaskmasterTask posts the exact fields with mutation protections", async
     description: "description",
     details: "details",
     priority: "high" as const,
+    status: "in-progress" as const,
+    dependencies: ["7", "9.2"],
   };
   const stub = stubFetch((url, init) => {
     assert.equal(url, "/api/projects/p%2F1/taskmaster/tasks");
@@ -1004,11 +1006,15 @@ function stubEventSource() {
   const sources: Array<{
     url: string;
     closed: boolean;
+    readyState: number;
     emit(type: string): void;
+    fail(): void;
   }> = [];
   class FakeEventSource {
+    static CLOSED = 2;
     private listeners = new Map<string, Array<() => void>>();
     closed = false;
+    readyState = 0;
     url: string;
     constructor(url: string) {
       this.url = url;
@@ -1020,10 +1026,16 @@ function stubEventSource() {
       this.listeners.set(type, bucket);
     }
     emit(type: string): void {
+      if (type === "open") this.readyState = 0;
       for (const handler of this.listeners.get(type) ?? []) handler();
+    }
+    fail(): void {
+      this.readyState = FakeEventSource.CLOSED;
+      this.emit("error");
     }
     close(): void {
       this.closed = true;
+      this.readyState = FakeEventSource.CLOSED;
     }
   }
   (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
@@ -1084,6 +1096,92 @@ test("an asset stream reads assets-changed and reports every reopen as a change"
     unsubscribe();
     assert.equal(events.closed, true);
   } finally {
+    stub.restore();
+  }
+});
+
+test("a hard disconnect reconnects and reports the fresh baseline as a change", () => {
+  const stub = stubEventSource();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let changes = 0;
+    let closed = 0;
+    const unsubscribe = new HttpApiClient().subscribeProjectAssetEvents("p1", () => {
+      changes += 1;
+    }, () => {
+      closed += 1;
+    });
+    const first = stub.sources[0]!;
+    first.emit("open");
+    first.fail();
+    assert.equal(first.closed, true);
+    assert.equal(closed, 0);
+    mock.timers.tick(249);
+    assert.equal(stub.sources.length, 1);
+    mock.timers.tick(1);
+    assert.equal(stub.sources.length, 2);
+
+    const retry = stub.sources[1]!;
+    retry.emit("open");
+    assert.equal(changes, 1, "the retried connection's fresh baseline triggers one reread");
+    retry.emit("error");
+    mock.timers.tick(250);
+    assert.equal(stub.sources.length, 2, "a browser-retryable error does not consume a manual retry");
+    assert.equal(closed, 0);
+    unsubscribe();
+    assert.equal(retry.closed, true);
+  } finally {
+    mock.timers.reset();
+    stub.restore();
+  }
+});
+
+test("a hard disconnect gives up only after all three retries fail", () => {
+  const stub = stubEventSource();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let closed = 0;
+    const unsubscribe = new HttpApiClient().subscribeProjectAssetEvents("p1", () => {}, () => {
+      closed += 1;
+    });
+    for (let attempt = 0; attempt <= 3; attempt += 1) {
+      stub.sources[attempt]!.fail();
+      assert.equal(stub.sources.length, attempt + 1);
+      if (attempt < 3) {
+        assert.equal(closed, 0);
+        mock.timers.tick(250);
+        assert.equal(stub.sources.length, attempt + 2);
+      }
+    }
+    assert.equal(stub.sources.length, 4, "the initial stream plus three retries");
+    assert.equal(closed, 1);
+    stub.sources[3]!.fail();
+    assert.equal(closed, 1, "a repeated terminal error cannot fall back twice");
+    unsubscribe();
+    mock.timers.tick(1000);
+    assert.equal(stub.sources.length, 4);
+  } finally {
+    mock.timers.reset();
+    stub.restore();
+  }
+});
+
+test("unsubscribing cancels a scheduled reconnect", () => {
+  const stub = stubEventSource();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let closed = 0;
+    const unsubscribe = new HttpApiClient().subscribeProjectAssetEvents("p1", () => {}, () => {
+      closed += 1;
+    });
+    stub.sources[0]!.fail();
+    unsubscribe();
+    mock.timers.tick(250);
+    assert.equal(stub.sources.length, 1);
+    assert.equal(stub.sources[0]!.closed, true);
+    assert.equal(closed, 0);
+  } finally {
+    mock.timers.reset();
     stub.restore();
   }
 });

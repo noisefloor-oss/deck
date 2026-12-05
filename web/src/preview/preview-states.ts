@@ -29,7 +29,6 @@ export type DialogParam =
   | "custom-theme"
   | "remove-project"
   | "close-session"
-  | "delete-assets"
   | "delete-outcome";
 export type HoverParam = "project" | "session" | "row-controls";
 export type RenameParam = "project" | "session";
@@ -73,7 +72,6 @@ const DIALOGS: readonly DialogParam[] = [
   "custom-theme",
   "remove-project",
   "close-session",
-  "delete-assets",
   "delete-outcome",
 ];
 const HOVERS: readonly HoverParam[] = ["project", "session", "row-controls"];
@@ -364,7 +362,6 @@ export const PREVIEW_STATES: readonly PreviewState[] = [
   { name: "assets-selected", params: { panel: "assets", assets: "selected" }, ready: '[data-region="assets"] [data-asset-select][aria-checked="true"]' },
   { name: "assets-truncated", params: { panel: "assets", assets: "truncated" }, ready: '[data-region="assets"] [data-assets-truncated]' },
   { name: "assets-after", params: { panel: "assets", assets: "after" }, ready: '[data-region="assets"] [data-asset-fact]' },
-  { name: "delete-confirm", params: { panel: "assets", assets: "selected", dialog: "delete-assets" }, ready: '[data-assets-dialog="confirm"]' },
   { name: "delete-outcome", params: { panel: "assets", assets: "after", dialog: "delete-outcome" }, ready: '[data-assets-dialog="outcome"]' },
   { name: "menu-panels", params: { menu: "panels" }, ready: '[data-panels-menu] [data-panel-choice="assets"]', viewport: { width: 760, height: 720 } },
   { name: "assets-unseen", params: { "assets-unseen": "3" }, ready: '[data-titlebar-assets][data-assets-new="3"]' },

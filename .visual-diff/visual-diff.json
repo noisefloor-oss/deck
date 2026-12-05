@@ -3245,26 +3245,6 @@
       },
       "threshold": 0.5
     },
-    "delete-confirm": {
-      "route": {
-        "url": "http://127.0.0.1:8899/preview.html?panel=assets&assets=selected&dialog=delete-assets"
-      },
-      "comp": "deck-assets-desktop-delete-confirm",
-      "compTarget": ".bp-dialog",
-      "viewport": {
-        "width": 1180,
-        "height": 720,
-        "fullPage": false
-      },
-      "clip": "[data-assets-dialog]",
-      "readiness": {
-        "policy": "networkidle",
-        "selector": "[data-assets-dialog=\"confirm\"]",
-        "timeout": 10000,
-        "settle": 250
-      },
-      "threshold": 0.5
-    },
     "delete-outcome": {
       "route": {
         "url": "http://127.0.0.1:8899/preview.html?panel=assets&assets=after&dialog=delete-outcome"
@@ -3489,26 +3469,6 @@
           "reason": "Device mock, not app chrome. The comp reserves a 35px home-indicator band under the screen that belongs to the OS; the app never paints there."
         }
       }
-    },
-    "delete-phone-confirm": {
-      "route": {
-        "url": "http://127.0.0.1:8899/preview.html?panel=assets&assets=selected&dialog=delete-assets&frame=phone-screen"
-      },
-      "comp": "deck-assets-phone-p-delete-confirm",
-      "viewport": {
-        "width": 393,
-        "height": 852,
-        "fullPage": false
-      },
-      "clip": "[data-assets-dialog]",
-      "readiness": {
-        "policy": "networkidle",
-        "selector": "[data-assets-dialog=\"confirm\"]",
-        "timeout": 10000,
-        "settle": 250
-      },
-      "threshold": 0.5,
-      "compTarget": "[role=\"alertdialog\"]"
     },
     "delete-phone-outcome": {
       "route": {

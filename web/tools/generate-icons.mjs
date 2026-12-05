@@ -28,6 +28,7 @@ export const ICONS = [
   "chevron-left",
   "chevron-right",
   "chevron-up",
+  "clipboard",
   "circle-check",
   "circle-help",
   "columns-2",

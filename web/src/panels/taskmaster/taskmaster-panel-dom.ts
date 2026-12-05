@@ -7,8 +7,8 @@
 // columns or one selected mobile status lane, and fixed 132px cards
 // (id + priority marker, clamped title, spacer, deps, progress). A
 // task's description lives in the detail dialog, never on the card. Add
-// PRD and task creation are centered modals launched from the panel
-// header; there is no footer bar.
+// PRD and task creation use centered desktop modals and mobile bottom
+// sheets; there is no footer bar.
 // The literal pixel values are deliberate.
 //
 import { priorityDotClass, priorityLabel, taskID, taskStatusFacts } from "../../lib/task-facts.ts";
@@ -70,10 +70,18 @@ const PRIORITY_FILTERS = [
   ["none", "No priority"],
 ] as const;
 
+function priorityWord(priority: string): string {
+  const word = priorityLabel(priority);
+  return word === "high" || word === "medium" || word === "low"
+    ? word[0]!.toUpperCase() + word.slice(1)
+    : word;
+}
+
 export interface TaskmasterPanelShellCallbacks {
   // onClose is the panel's own ✕: the shell does not own the docked
   // frame's visibility, the workspace does.
   onClose?: () => void;
+  onOpenPrd?: (path: string) => void;
 }
 
 export class TaskmasterPanel {
@@ -87,8 +95,15 @@ export class TaskmasterPanel {
   // addPrdOpen shows the centered Add-PRD modal over the board.
   private addPrdOpen = false;
   private addTaskOpen = false;
+  private boardOptionsOpen = false;
+  private mobileSearchOpen = false;
+  private mobileShow: "all" | "ready" | "blocked" = "all";
+  private addTaskLane = "To do";
+  private addTaskPriority: AddTaskInput["priority"] = "medium";
+  private mobileDetailActionsOpen = false;
   // detailTaskID is the card whose detail dialog is open, if any.
   private detailTaskID: string | null = null;
+  private detailStack: string[] = [];
   private detailTask: TmTask | null = null;
   private detailError: string | null = null;
   private detailGeneration = 0;
@@ -99,8 +114,13 @@ export class TaskmasterPanel {
   private knownTaskIDs: Set<string> = new Set();
   private visualViewport: VisualViewport | null = null;
   private onViewportResize = (): void => {
+    const next = this.isMobileLayout();
+    const changed = this.mobileLayout !== undefined && next !== this.mobileLayout;
+    this.mobileLayout = next;
     this.cancelTaskHover();
     this.hideTaskPopover();
+    if (changed && next && this.searchQuery.trim() !== "") this.mobileSearchOpen = true;
+    if (changed) this.render();
   };
   // Toolbar state (display-only; the canonical order never mutates).
   private searchQuery = "";
@@ -122,6 +142,14 @@ export class TaskmasterPanel {
     ?.querySelector<HTMLElement>('[data-region="modals"]') ?? this.container, { dismiss: () => this.dismissModal() });
   private mobileStatus = "To do";
   private columnScrollTops = new Map<string, number>();
+  private mobileSearchScrollTop = 0;
+  private promoteLastAdded = false;
+  private mobileLayout: boolean | undefined;
+
+  private isMobileLayout(): boolean {
+    if (this.container.closest("[data-viewport='narrow']") !== null) return true;
+    return typeof window !== "undefined" && window.matchMedia("(width < 48rem)").matches;
+  }
 
   constructor(
     container: HTMLElement,
@@ -138,6 +166,7 @@ export class TaskmasterPanel {
       this.visualViewport = window.visualViewport;
       this.visualViewport?.addEventListener("resize", this.onViewportResize);
     }
+    this.mobileLayout = this.isMobileLayout();
     this.render();
   }
 
@@ -195,7 +224,7 @@ export class TaskmasterPanel {
     this.hideTaskPopover();
     this.cancelTaskHover();
     this.container.innerHTML = `
-      <div class="relative flex min-h-0 flex-1 flex-col">
+      <div class="relative flex min-h-0 flex-1 flex-col" data-tm-mobile-search-open="${this.mobileSearchOpen}">
         ${this.headerHtml()}
         ${m.state === "ready" ? this.renderBody() : this.renderPlaceholder()}
       </div>
@@ -218,11 +247,13 @@ export class TaskmasterPanel {
   private renderModals(focus: ModalFocus | null): void {
     const edited = editedModalFields(this.modalSlot.element);
     const host = this.modalSlot.render([
+      this.boardOptionsOpen ? this.renderBoardOptionsModal() : "",
       this.addTaskOpen ? this.renderAddTaskModal() : "",
       this.addPrdOpen ? this.renderAddPrdModal() : "",
       this.renderDetailModal(),
     ].join(""));
     restoreModalEdits(host, edited);
+    this.bindBoardOptionsModal();
     this.bindAddTaskModal();
     this.bindAddPrdModal();
     this.bindDetailModal();
@@ -238,9 +269,14 @@ export class TaskmasterPanel {
         <h2 class="chrome-title flex-none">Tasks</h2>
         <span class="ml-auto"></span>
         <button type="button" data-tm-add-prd="header" data-hint="${hints.ADD_PRD_TO_BOARD}"
-          class="${SECONDARY_SM_BUTTON} max-md:h-11 max-md:px-3">Add PRD…</button>
-        ${this.model.state === "ready" ? `<button type="button" data-tm-add-task="header" aria-label="Add task" data-hint="${hints.ADD_TASK_TO_BOARD}"
-          class="${SECONDARY_SM_BUTTON} max-md:h-11 max-md:px-3">${lucideIcon("plus", 13)}<span data-tm-add-task-label>Add task</span></button>` : ""}
+          class="${SECONDARY_SM_BUTTON} max-md:hidden">Add PRD…</button>
+        ${this.model.state === "ready" ? `
+          <button type="button" data-tm-mobile-search aria-label="Search tasks" data-hint="${hints.SEARCH_TASKS}"
+            class="${ICON_BUTTON} max-md:h-11 max-md:w-11 md:hidden">${lucideIcon("search", 16)}</button>
+          <button type="button" data-tm-add-task="header" aria-label="Add task" data-hint="${hints.ADD_TASK_TO_BOARD}"
+            class="${SECONDARY_SM_BUTTON} max-md:h-11 max-md:px-3">${lucideIcon("plus", 13)}<span data-tm-add-task-label>Add task</span></button>
+          <button type="button" data-tm-board-options aria-label="Board options" data-hint="${hints.OPEN_BOARD_OPTIONS}"
+            class="${ICON_BUTTON} max-md:h-11 max-md:w-11 md:hidden">${lucideIcon("ellipsis", 16)}</button>` : ""}
         <button type="button" data-tm-close aria-label="Close tasks" data-hint="${hints.CLOSE_TASK_BOARD}"
           class="${ICON_BUTTON} max-md:h-11 max-md:w-11">${lucideIcon("x", 14)}</button>
       </div>
@@ -274,7 +310,9 @@ export class TaskmasterPanel {
         : ""}
       ${this.renderToolbar()}
       ${this.renderStatusSelector(columns)}
-      <div data-tm-board class="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden px-3 pb-0 pt-[10px] md:grid-cols-3 md:gap-5 md:px-5">
+      ${this.renderMobileSearchResults(columns)}
+      ${this.renderColumnHeaders(columns)}
+      <div data-tm-board class="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden px-3 pb-0 pt-0 md:grid-cols-3 md:gap-5 md:px-5">
         ${columns.map((col) => this.renderColumn(col)).join("")}
       </div>
       ${m.generateError
@@ -284,12 +322,40 @@ export class TaskmasterPanel {
   }
 
   private resolvedColumns(): { title: string; total: number; shown: TmTask[] }[] {
-    const priorities = this.hiddenPriorities.size === 0 ? null : this.visiblePriorities();
-    return kanbanColumns(this.model.tags).map(([title, tasks]) => ({
-      title,
-      total: tasks.length,
-      shown: boardTasks(tasks, this.searchQuery, priorities, this.sortKey, this.sortDesc),
-    }));
+    const mobile = this.isMobileLayout();
+    const priorities = mobile || this.hiddenPriorities.size === 0 ? null : this.visiblePriorities();
+    const columns = kanbanColumns(this.model.tags);
+    const done = new Set(columns[2]![1].map((task) => taskID(task.id)));
+    return columns.map(([title, tasks]) => {
+      const shown = boardTasks(tasks, this.searchQuery, priorities, this.sortKey, this.sortDesc)
+        .filter((task) => {
+          if (!mobile || this.mobileShow === "all") return true;
+          const ready = (task.dependencies ?? []).every((id) => {
+            const dependency = taskID(id);
+            return !this.resolvableTaskIDs().has(dependency) || done.has(dependency);
+          });
+          return this.mobileShow === "ready" ? ready : !ready;
+        });
+      const added = this.model.lastAddedTaskID;
+      if (mobile && this.promoteLastAdded && added !== null) {
+        shown.sort((a, b) => Number(taskID(b.id) === added) - Number(taskID(a.id) === added));
+      }
+      return { title, total: tasks.length, shown };
+    });
+  }
+
+  private mobileSearchResultsHtml(columns: { title: string; total: number; shown: TmTask[] }[]): string {
+    const results = columns
+      .filter((col) => this.searchQuery.trim() !== "" || col.title === this.mobileStatus)
+      .flatMap((col) => col.shown.map((task) => ({ task, lane: this.searchQuery.trim() === "" ? undefined : col.title })));
+    return results.length === 0 && this.searchQuery.trim() !== ""
+      ? `<p class="px-8 py-10 text-center text-body text-text-secondary">No tasks match “${escapeHtml(this.searchQuery)}”</p>`
+      : results.map(({ task, lane }) => this.renderCard(task, lane)).join("");
+  }
+
+  private renderMobileSearchResults(columns: { title: string; total: number; shown: TmTask[] }[]): string {
+    if (!this.mobileSearchOpen) return "";
+    return `<div data-tm-mobile-search-results class="min-h-0 flex-1 flex-col overflow-y-auto md:hidden">${this.mobileSearchResultsHtml(columns)}</div>`;
   }
 
   private countLabel(total: number, shown: number): string {
@@ -313,15 +379,18 @@ export class TaskmasterPanel {
     return columns.map((col) => {
       const pressed = col.title === this.mobileStatus;
       const count = this.countLabel(col.total, col.shown.length);
-      // One line, no indentation whitespace: probes anchor ^-regexes on the
-      // button's text, and template padding would put a newline before it.
-      const label = `<span class="flex items-baseline gap-[5px]">`
+      // No indentation whitespace: probes anchor ^-regexes on the button's
+      // text. The status name never splits; a long count wraps as a whole
+      // instead of overflowing or breaking the name between words.
+      const label = `<span class="flex max-w-full flex-wrap items-baseline justify-center gap-1 whitespace-nowrap">`
         + `<span class="text-body-sm ${pressed ? "font-medium text-text-primary" : "text-text-tertiary"}">${escapeHtml(col.title)}</span>`
+        + `<span class="flex items-baseline gap-1">`
         + `<span aria-hidden="true" class="text-body-sm text-text-tertiary opacity-55">·</span>`
-        + `<span class="text-body-sm font-medium tabular-nums ${pressed ? "text-text-secondary" : "text-text-tertiary"}">${count}</span>`
+        + `<span data-tm-status-count class="text-body-sm font-medium tabular-nums ${pressed ? "text-text-secondary" : "text-text-tertiary"}">${count}</span>`
+        + `</span>`
         + `</span>`;
       return `<button type="button" data-tm-status="${escapeHtml(col.title)}" aria-pressed="${pressed}" data-hint="${hints.SHOW_TASKS_WITH_STATUS}"
-            class="flex min-h-11 flex-1 items-center justify-center rounded-control px-3 ${pressed ? "bg-wash-selected" : "transition-colors hover:bg-wash-hover"} focus-visible:bg-wash-hover">${label}</button>`;
+            class="flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-control px-1 ${pressed ? "bg-wash-selected" : "transition-colors hover:bg-wash-hover"} focus-visible:bg-wash-hover">${label}</button>`;
     }).join("");
   }
 
@@ -355,11 +424,10 @@ export class TaskmasterPanel {
             autocapitalize="none" autocomplete="off" spellcheck="false"
             class="input input-sm input-lead font-input leading-[normal] max-md:min-h-11">
         </label>
+        <button type="button" data-tm-mobile-search-cancel class="flex h-9 flex-none items-center rounded-control px-2 text-body text-text-secondary hover:bg-wash-hover md:hidden">Cancel</button>
         <span class="ml-auto"></span>
         ${runLabel}
-        <!-- 12px on the inherited 1.55 body ratio - 18.6px, not the caption
-             token's 1.4 - the same line box the column counts carry. -->
-        <span data-tm-sort-caption class="text-caption leading-[1.55] text-text-tertiary">Sort</span>
+        <span data-tm-sort-caption class="text-body-sm leading-[1.55] text-text-secondary">Sort</span>
         <div class="tabs-pill">
           ${seg("id", "ID", "id")}
           ${seg("status", "Status", "status")}
@@ -390,23 +458,26 @@ export class TaskmasterPanel {
       </div>`;
   }
 
-  // A column is UNBOXED — no background, no border, no radius. The
-  // eyebrow and the mono count are the only chrome; the cards below
-  // scroll on their own.
+  private columnHeadersHtml(columns: { title: string; total: number; shown: TmTask[] }[]): string {
+    return columns.map((col) => `
+      <header class="flex items-baseline gap-2 px-0.5">
+        <span data-tm-column-title class="text-micro font-medium uppercase leading-[1.55] tracking-[0.07em] text-text-secondary">${escapeHtml(col.title)}</span>
+        <span data-tm-column-count="${escapeHtml(col.title)}" class="ml-auto font-ui text-body-sm leading-[1.55] tabular-nums text-text-tertiary">${this.countLabel(col.total, col.shown.length)}</span>
+      </header>
+    `).join("");
+  }
+
+  private renderColumnHeaders(columns: { title: string; total: number; shown: TmTask[] }[]): string {
+    return `<div data-tm-column-headers class="hidden flex-none grid-cols-3 gap-5 border-b border-border px-5 py-[10px] md:grid">${this.columnHeadersHtml(columns)}</div>`;
+  }
+
+  // A column is unboxed. Its cards scroll beneath the shared header row's
+  // bottom rule, so a clipped card has a visible edge instead of vanishing.
   private renderColumn(col: { title: string; total: number; shown: TmTask[] }): string {
     const display = col.title === this.mobileStatus ? " flex" : " hidden md:flex";
     return `
       <section data-tm-status="${escapeHtml(col.title)}" class="min-h-0 min-w-0 flex-col gap-3${display}">
-        <!-- The column header sets font sizes but no line-height, so
-             both spans inherit the body ratio against their own size: the
-             count's 12px x 1.55 makes the header 18.6px, which is what puts
-             the first card at the intended y. Our size utilities carry tighter
-             per-token line-heights, so the ratio is restated here. -->
-        <header class="flex flex-none items-baseline gap-2 px-0.5">
-          <span data-tm-column-title class="text-micro font-medium uppercase leading-[1.55] tracking-[0.07em] text-text-secondary">${escapeHtml(col.title)}</span>
-          <span class="ml-auto font-ui text-caption leading-[1.55] text-text-tertiary">${this.countLabel(col.total, col.shown.length)}</span>
-        </header>
-        <div data-tm-column-scroll="${escapeHtml(col.title)}" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4">
+        <div data-tm-column-scroll="${escapeHtml(col.title)}" class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4 pt-[10px] md:pt-3">
           ${col.shown.map((t) => this.renderCard(t)).join("")}
         </div>
       </section>
@@ -431,7 +502,7 @@ export class TaskmasterPanel {
   // because the card is a <button>: a nested focusable reference would
   // both be invalid markup and add a keyboard stop; the detail dialog
   // keeps the interactive form.
-  private renderCard(t: TmTask): string {
+  private renderCard(t: TmTask, lane?: string): string {
     const deps = taskDependenciesHtml(t.dependencies, this.resolvableTaskIDs(), false);
     const doneCount = t.subtasks_done ?? (t.subtasks ?? []).filter((x) => x.status === "done").length;
     const totalCount = t.subtasks_total ?? t.subtasks?.length ?? 0;
@@ -451,15 +522,16 @@ export class TaskmasterPanel {
              box rather than a token ratio: its id row measures 15px, not the
              16.8px a caption line-height gives. -->
         <span class="flex w-full flex-none items-center leading-[normal] gap-2">
-          <span class="flex-none font-mono text-caption leading-[normal] text-text-tertiary">${id}</span>
+          <span data-tm-card-id class="flex-none font-mono text-caption leading-[normal] text-text-secondary">${id}</span>
+          ${lane === undefined ? "" : `<span data-tm-card-lane class="flex-none text-caption text-text-secondary">· ${escapeHtml(lane)}</span>`}
           <span class="ml-auto"></span>
           ${t.priority
-            ? `<span class="flex flex-none items-center gap-[5px]"><span aria-hidden="true" class="h-1.5 w-1.5 flex-none rounded-full ${priorityDotClass(t.priority)}"></span><span class="priority-label text-text-tertiary">${escapeHtml(priorityLabel(t.priority))}</span></span>`
+            ? `<span class="flex flex-none items-center gap-[5px]"><span aria-hidden="true" class="h-1.5 w-1.5 flex-none rounded-full ${priorityDotClass(t.priority)}"></span><span class="priority-label text-text-secondary">${escapeHtml(priorityWord(t.priority))}</span></span>`
             : ""}
         </span>
         <span data-tm-card-title class="line-clamp-2 w-full flex-none break-words text-body font-medium leading-[1.4] text-text-primary [text-wrap:pretty]">${escapeHtml(t.title)}</span>
         ${hasBottomRows ? `<span aria-hidden="true" data-tm-card-spacer class="mt-auto w-full flex-none"></span>` : ""}
-        ${deps === "" ? "" : `<span data-tm-card-dependencies class="w-full flex-none truncate font-ui text-caption text-text-tertiary">depends on ${deps}</span>`}
+        ${deps === "" ? "" : `<span data-tm-card-dependencies class="w-full flex-none truncate font-ui text-caption text-text-secondary">depends on ${deps}</span>`}
         ${progress === "" ? "" : `<span data-tm-card-progress class="flex w-full flex-none items-center gap-2">${progress}</span>`}
       </button>
     `;
@@ -473,13 +545,19 @@ export class TaskmasterPanel {
     if (t === null) {
       return `
           <div data-phone-fullscreen role="dialog" aria-modal="true" aria-label="Task ${escapeHtml(this.detailTaskID)}" class="dialog">
-            <header class="dialog-head">
-              <h2 class="dialog-title dialog-title-prompt font-mono">${escapeHtml(this.detailTaskID)}</h2>
-              <button type="button" data-tm-detail-close data-dialog-close aria-label="Close task" data-hint="${hints.CLOSE_TASK_DETAILS}" class="ml-auto ${ICON_BUTTON}">${lucideIcon("x", 14)}</button>
-            </header>
-            ${DIALOG_BODY(`
-              <p data-tm-detail-state class="text-body-sm ${this.detailError === null ? "text-text-tertiary" : "text-danger"}">${escapeHtml(this.detailError ?? "Loading task…")}</p>
-            `)}
+            <div data-tm-detail-desktop class="hidden md:block">
+              <header class="dialog-head">
+                <h2 class="dialog-title dialog-title-prompt font-mono">${escapeHtml(this.detailTaskID)}</h2>
+                <button type="button" data-tm-detail-close data-dialog-close aria-label="Close task" data-hint="${hints.CLOSE_TASK_DETAILS}" class="ml-auto ${ICON_BUTTON}">${lucideIcon("x", 14)}</button>
+              </header>
+              ${DIALOG_BODY(`
+                <p data-tm-detail-state class="text-body-sm ${this.detailError === null ? "text-text-tertiary" : "text-danger"}">${escapeHtml(this.detailError ?? "Loading task…")}</p>
+              `)}
+            </div>
+            <div data-tm-mobile-detail class="md:hidden">
+              ${this.renderMobileDetailHeader()}
+              <p data-tm-detail-state class="p-5 text-body-sm ${this.detailError === null ? "text-text-tertiary" : "text-danger"}">${escapeHtml(this.detailError ?? "Loading task…")}</p>
+            </div>
           </div>`;
     }
     const deps = taskDependenciesHtml(t.dependencies, this.resolvableTaskIDs());
@@ -495,6 +573,7 @@ export class TaskmasterPanel {
     }).join("");
     return `
         <div data-phone-fullscreen role="dialog" aria-modal="true" aria-label="Task ${escapeHtml(taskID(t.id))}" class="dialog">
+          <div data-tm-detail-desktop class="hidden md:block">
           <header class="dialog-head">
             <div class="min-w-0 flex-1">
               <h2 class="dialog-title dialog-title-prompt">${escapeHtml(t.title)}</h2>
@@ -520,8 +599,65 @@ export class TaskmasterPanel {
               : ""}
             ${subtasks ? `<ul class="rounded-control border border-border px-2 py-1">${subtasks}</ul>` : ""}
           `)}
+          </div>
+          ${this.renderMobileDetail(t)}
         </div>
     `;
+  }
+
+  private renderMobileDetailHeader(): string {
+    const previous = this.detailStack.length > 1 ? this.detailStack[this.detailStack.length - 2]! : this.mobileSearchOpen ? "Search" : "Tasks";
+    return `
+      <header data-tm-mobile-detail-head>
+        <button type="button" data-tm-detail-back class="tm-detail-back">${lucideIcon("chevron-left", 20)}<span>${escapeHtml(previous)}</span></button>
+        <button type="button" data-tm-detail-actions aria-label="More task actions" class="${ICON_BUTTON} ml-auto">${lucideIcon("ellipsis", 16)}</button>
+        ${this.mobileDetailActionsOpen ? `<div data-tm-detail-actions-menu><button type="button" data-tm-detail-close-all>Close task</button></div>` : ""}
+      </header>
+    `;
+  }
+
+  private renderMobileDetail(t: TmTask): string {
+    const { label, dot } = taskStatusFacts(t);
+    const dependencies = t.dependencies ?? [];
+    const current = taskID(t.id);
+    const unblocks = this.boardTaskEntries().filter((task) =>
+      (task.dependencies ?? []).some((id) => taskID(id) === current));
+    return `
+      <div data-tm-mobile-detail class="md:hidden">
+        ${this.renderMobileDetailHeader()}
+        <div data-tm-mobile-detail-scroll>
+          <div class="tm-detail-meta">${t.priority ? `<span aria-hidden="true" class="h-1.5 w-1.5 rounded-full ${priorityDotClass(t.priority)}"></span><span>${escapeHtml(priorityWord(t.priority))} priority</span><span aria-hidden="true">·</span><span class="font-mono">${escapeHtml(current)}</span>` : `<span class="font-mono">${escapeHtml(current)}</span>`}</div>
+          <h2 class="tm-detail-title">${escapeHtml(t.title)}</h2>
+          <span class="tm-detail-lane"><span aria-hidden="true" class="h-1.5 w-1.5 rounded-full ${dot}"></span>${escapeHtml(label)}</span>
+          ${t.description ? `<div class="tm-detail-description">${renderMarkdown(t.description, this.resolvableTaskIDs())}</div>` : ""}
+          ${t.details ? `<div class="tm-detail-description">${renderMarkdown(t.details, this.resolvableTaskIDs())}</div>` : ""}
+          ${dependencies.length > 0 ? `<section class="tm-detail-section"><h3>Depends on</h3>${this.mobileDependencyRows(dependencies)}</section>` : ""}
+          ${unblocks.length > 0 ? `<section class="tm-detail-section"><h3>Unblocks</h3>${unblocks.map((task) => this.mobileDependencyRow(taskID(task.id))).join("")}</section>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  private boardTaskEntries(): TmTask[] {
+    return kanbanColumns(this.model.tags).flatMap(([, tasks]) => tasks);
+  }
+
+  private mobileDependencyRows(dependencies: unknown[]): string {
+    return dependencies.map((id) => this.mobileDependencyRow(taskID(id))).join("");
+  }
+
+  private mobileDependencyRow(id: string): string {
+    const task = resolveTask(id, this.model.tags);
+    if (task === null) {
+      return `<div class="tm-detail-dep"><span class="font-mono">${escapeHtml(id)}</span><span>Not on this board</span></div>`;
+    }
+    const { label, dot } = taskStatusFacts(task);
+    return `<button type="button" data-tm-detail-dep="${escapeHtml(id)}" class="tm-detail-dep">
+      <span aria-hidden="true" class="h-1.5 w-1.5 flex-none rounded-full ${dot}"></span>
+      <span class="flex-none font-mono">${escapeHtml(id)}</span>
+      <span class="tm-detail-dep-copy"><span>${escapeHtml(task.title)}</span><span>${escapeHtml(label)}</span></span>
+      ${lucideIcon("chevron-right", 16)}
+    </button>`;
   }
 
   private bindHeader(): void {
@@ -529,9 +665,26 @@ export class TaskmasterPanel {
       ev.stopPropagation();
       this.cb.onClose?.();
     });
+    this.container.querySelector("[data-tm-mobile-search]")?.addEventListener("click", () => {
+      this.mobileSearchOpen = true;
+      this.searchQuery = "";
+      this.render();
+      this.container.querySelector<HTMLInputElement>("[data-tm-search]")?.focus({ preventScroll: true });
+    });
+    this.container.querySelector("[data-tm-board-options]")?.addEventListener("click", () => {
+      this.dialogReturnSelector = "[data-tm-board-options]";
+      this.boardOptionsOpen = true;
+      this.render();
+    });
   }
 
   private bindToolbar(): void {
+    this.container.querySelector("[data-tm-mobile-search-cancel]")?.addEventListener("click", () => {
+      this.mobileSearchOpen = false;
+      this.searchQuery = "";
+      this.render();
+      this.container.querySelector<HTMLElement>("[data-tm-mobile-search]")?.focus({ preventScroll: true });
+    });
     const search = this.container.querySelector<HTMLInputElement>("[data-tm-search]");
     search?.addEventListener("input", () => {
       this.searchQuery = search.value;
@@ -542,6 +695,7 @@ export class TaskmasterPanel {
     for (const btn of this.container.querySelectorAll<HTMLButtonElement>("[data-tm-sort]")) {
       btn.addEventListener("click", () => {
         const key = btn.dataset.tmSort as BoardSortKey;
+        this.promoteLastAdded = false;
         if (key === this.sortKey) this.sortDesc = !this.sortDesc;
         else {
           this.sortKey = key;
@@ -568,7 +722,13 @@ export class TaskmasterPanel {
     for (const btn of this.container.querySelectorAll<HTMLButtonElement>("[data-tm-status-selector] [data-tm-status]")) {
       btn.addEventListener("click", () => {
         const next = btn.dataset.tmStatus;
-        if (next === undefined || next === this.mobileStatus) return;
+        if (next === undefined) return;
+        if (next === this.mobileStatus) {
+          this.columnScrollTops.set(next, 0);
+          const scroller = this.container.querySelector<HTMLElement>(`[data-tm-column-scroll="${CSS.escape(next)}"]`);
+          if (scroller !== null) scroller.scrollTop = 0;
+          return;
+        }
         this.mobileStatus = next;
         this.repaintColumns();
         this.container.querySelector<HTMLElement>(`[data-tm-status-selector] [data-tm-status="${CSS.escape(next)}"]`)
@@ -577,10 +737,9 @@ export class TaskmasterPanel {
     }
   }
 
-  // repaintColumns re-renders only the board grid so toolbar focus (the
-  // search field, a filter checkbox) survives the update. The Filters
-  // button's active-filter tint is patched alongside — it is the one
-  // toolbar cell whose state this path changes.
+  // repaintColumns re-renders the board grid and stationary counts while
+  // preserving toolbar focus. The Filters button's active-filter tint is
+  // patched alongside — it is the one toolbar cell whose state this path changes.
   private repaintColumns(): void {
     const grid = this.container.querySelector<HTMLElement>("[data-tm-board]");
     if (grid === null) return;
@@ -588,6 +747,10 @@ export class TaskmasterPanel {
     const columns = this.resolvedColumns();
     const selector = this.container.querySelector<HTMLElement>("[data-tm-status-selector]");
     if (selector !== null) selector.innerHTML = this.statusSelectorButtonsHtml(columns);
+    const headers = this.container.querySelector<HTMLElement>("[data-tm-column-headers]");
+    if (headers !== null) headers.innerHTML = this.columnHeadersHtml(columns);
+    const searchResults = this.container.querySelector<HTMLElement>("[data-tm-mobile-search-results]");
+    if (searchResults !== null) searchResults.innerHTML = this.mobileSearchResultsHtml(columns);
     grid.innerHTML = columns.map((col) => this.renderColumn(col)).join("");
     this.bindStatusSelector();
     this.bindCards();
@@ -610,6 +773,10 @@ export class TaskmasterPanel {
       if (saved !== undefined && saved > maxScrollTop && column.scrollTop === maxScrollTop) continue;
       this.columnScrollTops.set(key, column.scrollTop);
     }
+    const results = this.container.querySelector<HTMLElement>("[data-tm-mobile-search-results]");
+    if (results !== null && results.getClientRects().length > 0) {
+      this.mobileSearchScrollTop = results.scrollTop;
+    }
   }
 
   private restoreBoardScroll(): void {
@@ -626,6 +793,13 @@ export class TaskmasterPanel {
       // captureBoardScroll keeps the saved value through that, so without a
       // re-apply the map remembers the place while the pane shows the top.
       this.reapplyColumnScroll(column, scrollTop, 0);
+    }
+    const results = this.container.querySelector<HTMLElement>("[data-tm-mobile-search-results]");
+    if (results !== null) {
+      results.scrollTop = this.mobileSearchScrollTop;
+      if (results.scrollTop !== this.mobileSearchScrollTop) {
+        this.reapplyColumnScroll(results, this.mobileSearchScrollTop, 0);
+      }
     }
   }
 
@@ -650,22 +824,63 @@ export class TaskmasterPanel {
   private bindCards(): void {
     for (const card of this.container.querySelectorAll<HTMLButtonElement>("[data-tm-task]")) {
       card.addEventListener("click", () => {
-        this.detailTaskID = card.dataset.tmTask ?? null;
-        this.detailTask = null;
-        this.detailError = null;
-        this.dialogReturnSelector = this.detailTaskID === null
-          ? null
-          : `[data-tm-task="${this.detailTaskID}"]`;
-        this.render();
-        void this.loadTaskDetail();
+        const id = card.dataset.tmTask;
+        if (id !== undefined) this.openDetailFromList(id);
       });
     }
+  }
+
+  private openDetailFromList(id: string): void {
+    this.detailStack = [id];
+    this.detailTaskID = id;
+    this.detailTask = null;
+    this.detailError = null;
+    this.mobileDetailActionsOpen = false;
+    this.dialogReturnSelector = `[data-tm-task="${id}"]`;
+    this.render();
+    void this.loadTaskDetail();
+  }
+
+  private pushDetail(id: string): void {
+    this.detailStack.push(id);
+    this.detailTaskID = id;
+    this.detailTask = null;
+    this.detailError = null;
+    this.mobileDetailActionsOpen = false;
+    this.render();
+    void this.loadTaskDetail();
+  }
+
+  private backDetail(): void {
+    if (this.detailStack.length <= 1) {
+      this.closeDetail();
+      return;
+    }
+    this.detailStack.pop();
+    this.detailTaskID = this.detailStack[this.detailStack.length - 1]!;
+    this.detailTask = null;
+    this.detailError = null;
+    this.mobileDetailActionsOpen = false;
+    this.render();
+    void this.loadTaskDetail();
   }
 
   private bindDetailModal(): void {
     const host = this.modalSlot.element;
     if (host === null) return;
     host.querySelector("[data-tm-detail-close]")?.addEventListener("click", () => this.closeDetail());
+    host.querySelector("[data-tm-detail-close-all]")?.addEventListener("click", () => this.closeDetail());
+    host.querySelector("[data-tm-detail-back]")?.addEventListener("click", () => this.backDetail());
+    host.querySelector("[data-tm-detail-actions]")?.addEventListener("click", () => {
+      this.mobileDetailActionsOpen = !this.mobileDetailActionsOpen;
+      this.render();
+    });
+    for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-detail-dep]")) {
+      button.addEventListener("click", () => {
+        const id = button.dataset.tmDetailDep;
+        if (id !== undefined) this.pushDetail(id);
+      });
+    }
     for (const span of host.querySelectorAll<HTMLElement>(`[${TASK_REF_ATTR}]`)) {
       this.bindTaskRef(span);
     }
@@ -871,6 +1086,9 @@ export class TaskmasterPanel {
           ? null
           : `[data-tm-add-task="${CSS.escape(source)}"]`;
         this.addPrdOpen = false;
+        this.boardOptionsOpen = false;
+        this.addTaskLane = this.isMobileLayout() ? this.mobileStatus : "To do";
+        this.addTaskPriority = "medium";
         this.addTaskOpen = true;
         this.model.addError = null;
         this.render();
@@ -881,14 +1099,19 @@ export class TaskmasterPanel {
   private closeDetail(): void {
     this.detailTaskID = null;
     this.detailTask = null;
+    this.detailStack = [];
+    this.mobileDetailActionsOpen = false;
     ++this.detailGeneration;
     this.render();
   }
 
   private dismissModal(): void {
-    if (this.detailTaskID !== null) this.closeDetail();
+    if (this.detailTaskID !== null) this.backDetail();
     else if (this.addTaskOpen) this.exitAddTask();
-    else this.exitAddPrd();
+    else if (this.boardOptionsOpen) {
+      this.boardOptionsOpen = false;
+      this.render();
+    } else this.exitAddPrd();
   }
 
   private exitAddTask(): void {
@@ -899,41 +1122,134 @@ export class TaskmasterPanel {
     this.syncPolling();
   }
 
+  private prdFileTarget(): string | null {
+    const docs = this.model.docsRelativePath;
+    const name = this.model.selectedPrd;
+    if (docs === null || name === null) return null;
+    return docs === "" ? name : `${docs.replace(/\/+$/, "")}/${name}`;
+  }
+
+  private renderBoardOptionsModal(): string {
+    if (!this.boardOptionsOpen) return "";
+    const prdTarget = this.prdFileTarget();
+    const prdName = this.model.selectedPrd ?? "prd.md";
+    const segment = (name: string, value: string, pressed: boolean, attr: string): string =>
+      `<button type="button" ${attr}="${value}" aria-pressed="${pressed}" class="tm-segment">${name}</button>`;
+    const sortSegment = (name: string, value: BoardSortKey): string => {
+      const direction = this.sortKey === value && this.sortDesc
+        ? `<span data-tm-mobile-sort-direction aria-hidden="true"> ↓</span>`
+        : "";
+      return segment(`${name}${direction}`, value, this.sortKey === value, "data-tm-mobile-sort");
+    };
+    return `
+      <div data-tm-sheet data-tm-board-options-modal role="dialog" aria-modal="true" aria-label="Board options" class="dialog">
+        <div class="tm-sheet-grabber" aria-hidden="true"></div>
+        <div class="dialog-body">
+          <div class="tm-sheet-group">
+            <div class="tm-sheet-row"><span>Sort</span><div class="tm-segmented" role="group" aria-label="Sort tasks">
+              ${sortSegment("ID", "id")}
+              ${sortSegment("Priority", "priority")}
+              ${sortSegment("Status", "status")}
+            </div></div>
+            <div class="tm-sheet-row"><span>Show</span><div class="tm-segmented" role="group" aria-label="Show tasks">
+              ${segment("All", "all", this.mobileShow === "all", "data-tm-mobile-show")}
+              ${segment("Ready", "ready", this.mobileShow === "ready", "data-tm-mobile-show")}
+              ${segment("Blocked", "blocked", this.mobileShow === "blocked", "data-tm-mobile-show")}
+            </div></div>
+          </div>
+          <div class="tm-sheet-group">
+            <button type="button" data-tm-options-add-prd class="tm-sheet-action">${lucideIcon("upload", 18)}<span>Add PRD…</span></button>
+            <button type="button" data-tm-open-prd class="tm-sheet-action" ${prdTarget === null ? "disabled" : ""}>${lucideIcon("file-text", 18)}<span>Open ${escapeHtml(prdName)}</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindBoardOptionsModal(): void {
+    const host = this.modalSlot.element;
+    if (!this.boardOptionsOpen || host === null) return;
+    for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-mobile-sort]")) {
+      button.addEventListener("click", () => {
+        this.sortKey = button.dataset.tmMobileSort as BoardSortKey;
+        this.promoteLastAdded = false;
+        this.sortDesc = false;
+        this.boardOptionsOpen = false;
+        this.render();
+      });
+    }
+    for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-mobile-show]")) {
+      button.addEventListener("click", () => {
+        this.mobileShow = button.dataset.tmMobileShow as "all" | "ready" | "blocked";
+        this.boardOptionsOpen = false;
+        this.render();
+      });
+    }
+    host.querySelector("[data-tm-options-add-prd]")?.addEventListener("click", () => {
+      this.boardOptionsOpen = false;
+      this.openAddPrd();
+    });
+    host.querySelector("[data-tm-open-prd]")?.addEventListener("click", () => {
+      const target = this.prdFileTarget();
+      if (target === null) return;
+      this.boardOptionsOpen = false;
+      this.cb.onOpenPrd?.(target);
+      this.render();
+    });
+  }
+
   private renderAddTaskModal(): string {
     const busy = this.model.adding;
     const fieldClass = "font-input mt-1 h-9 w-full rounded-[6px] border border-field-border bg-sidebar-surface px-3 text-[length:var(--type-input-size)] text-text-primary sm:text-body-sm";
     const areaClass = "font-input mt-1 w-full rounded-[6px] border border-field-border bg-sidebar-surface px-3 py-2 text-[length:var(--type-input-size)] text-text-primary sm:text-body-sm resize-y";
+    const lane = (label: string): string => `<button type="button" data-tm-add-lane="${label}" aria-pressed="${this.addTaskLane === label}" class="tm-segment" ${busy ? "disabled" : ""}>${label}</button>`;
+    const priority = (label: string, value: AddTaskInput["priority"]): string => `<button type="button" data-tm-add-priority="${value}" aria-pressed="${this.addTaskPriority === value}" class="tm-segment" ${busy ? "disabled" : ""}>${label}</button>`;
     return `
-        <form data-tm-task-add-form role="dialog" aria-modal="true" aria-label="Add task" class="dialog">
+        <form data-tm-sheet data-tm-task-add-form role="dialog" aria-modal="true" aria-label="Add task" class="dialog">
+          <div data-tm-task-add-mobile-head>
+            <button type="button" data-tm-task-add-cancel ${busy ? "disabled" : ""} class="tm-sheet-nav">Cancel</button>
+            <span>New task</span>
+            <button type="submit" data-tm-task-add-submit disabled class="tm-sheet-nav tm-sheet-primary">${busy ? "Adding…" : "Add"}</button>
+          </div>
           ${dialogHead("Add task", { label: "Close", attr: "data-tm-task-add-cancel", disabled: busy })}
           ${DIALOG_BODY(`
-            <label class="block">
-              <span class="font-label text-(length:--type-label-size) text-text-secondary">Title</span>
-              <input data-tm-task-title required maxlength="65536" ${busy ? "disabled" : ""}
+            <label class="block tm-add-field">
+              <span class="font-label text-(length:--type-label-size) text-text-secondary max-md:hidden">Title</span>
+              <input data-tm-task-title required maxlength="65536" ${busy ? "disabled" : ""} placeholder="Title"
                 autocomplete="off" data-hint="${hints.ENTER_TASK_TITLE}" class="${fieldClass}">
             </label>
-            <label class="block">
-              <span class="font-label text-(length:--type-label-size) text-text-secondary">Description</span>
-              <textarea data-tm-task-description maxlength="65536" rows="3" ${busy ? "disabled" : ""}
+            <label class="block tm-add-field">
+              <span class="font-label text-(length:--type-label-size) text-text-secondary max-md:hidden">Description</span>
+              <textarea data-tm-task-description maxlength="65536" rows="3" ${busy ? "disabled" : ""} placeholder="Description"
                 data-hint="${hints.ENTER_TASK_DESCRIPTION}" class="${areaClass}"></textarea>
             </label>
-            <label class="block">
+            <label class="block max-md:hidden">
               <span class="font-label text-(length:--type-label-size) text-text-secondary">Details</span>
               <textarea data-tm-task-details maxlength="65536" rows="4" ${busy ? "disabled" : ""}
                 data-hint="${hints.ENTER_TASK_DETAILS}" class="${areaClass}"></textarea>
             </label>
-            <label class="block">
+            <label class="block max-md:hidden">
               <span class="font-label text-(length:--type-label-size) text-text-secondary">Priority</span>
               ${selectShellHtml(`<select data-tm-task-priority ${busy ? "disabled" : ""} data-hint="${hints.CHOOSE_TASK_PRIORITY}" class="${SELECT_FIELD} ${fieldClass.replace("mt-1 ", "").replace("px-3", "pl-3")}">
-                <option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option>
+                <option value="high" ${this.addTaskPriority === "high" ? "selected" : ""}>High</option><option value="medium" ${this.addTaskPriority === "medium" ? "selected" : ""}>Medium</option><option value="low" ${this.addTaskPriority === "low" ? "selected" : ""}>Low</option>
               </select>`, "mt-1")}
             </label>
+            <div class="tm-add-group md:hidden">
+              <div class="tm-add-field"><div class="tm-segmented tm-segmented-stretch" role="group" aria-label="Lane">
+                ${lane("To do")}${lane("In progress")}${lane("Done")}
+              </div></div>
+              <div class="tm-add-field"><div class="tm-segmented tm-segmented-stretch" role="group" aria-label="Priority">
+                ${priority("High", "high")}${priority("Medium", "medium")}${priority("Low", "low")}
+              </div></div>
+              <label class="tm-add-field tm-depends"><span>Depends on</span><input data-tm-task-dependencies placeholder="12, 14" ${busy ? "disabled" : ""}
+                autocomplete="off" class="font-mono text-body text-text-primary"></label>
+            </div>
             ${this.model.addError === null ? "" : `<div role="alert" class="rounded-control bg-error-tint px-3 py-2 text-caption text-error-on-tint">${escapeHtml(this.model.addError)}</div>`}
           `)}
           ${DIALOG_FOOT(`
             <button type="button" data-tm-task-add-cancel ${busy ? "disabled" : ""} data-hint="${hints.CANCEL_ADDING_TASK}"
               class="h-9 rounded-control border border-border bg-surface-card px-3 text-body-sm text-text-primary hover:bg-wash-hover disabled:opacity-45 pointer-coarse:min-h-11">Cancel</button>
-            <button type="submit" data-tm-task-add-submit ${busy ? "disabled" : ""} data-hint="${hints.ADD_TASK_TO_BOARD}"
+            <button type="submit" data-tm-task-add-submit disabled data-hint="${hints.ADD_TASK_TO_BOARD}"
               class="h-9 rounded-control bg-accent px-4 text-body-sm font-medium text-text-on-accent hover:bg-accent-hover disabled:opacity-45 pointer-coarse:min-h-11">${busy ? "Adding…" : "Add task"}</button>
           `)}
         </form>`;
@@ -945,22 +1261,55 @@ export class TaskmasterPanel {
     for (const btn of host.querySelectorAll("[data-tm-task-add-cancel]")) {
       btn.addEventListener("click", () => this.exitAddTask());
     }
+    const titleInput = host.querySelector<HTMLInputElement>("[data-tm-task-title]");
+    const syncSubmit = (): void => {
+      for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-task-add-submit]")) {
+        button.disabled = this.model.adding || titleInput?.value.trim() === "";
+      }
+    };
+    titleInput?.addEventListener("input", syncSubmit);
+    syncSubmit();
+    for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-add-lane]")) {
+      button.addEventListener("click", () => {
+        this.addTaskLane = button.dataset.tmAddLane ?? this.mobileStatus;
+        this.render();
+      });
+    }
+    for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-add-priority]")) {
+      button.addEventListener("click", () => {
+        this.addTaskPriority = button.dataset.tmAddPriority as AddTaskInput["priority"];
+        this.render();
+      });
+    }
+    const prioritySelect = host.querySelector<HTMLSelectElement>("[data-tm-task-priority]");
+    if (prioritySelect !== null) prioritySelect.value = this.addTaskPriority;
+    prioritySelect?.addEventListener("change", (event) => {
+      this.addTaskPriority = (event.currentTarget as HTMLSelectElement).value as AddTaskInput["priority"];
+      for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-add-priority]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.tmAddPriority === this.addTaskPriority));
+      }
+    });
     host.querySelector<HTMLFormElement>("[data-tm-task-add-form]")?.addEventListener("submit", (event) => {
       event.preventDefault();
       if (this.model.adding) return;
-      const title = host.querySelector<HTMLInputElement>("[data-tm-task-title]")?.value.trim() ?? "";
+      const title = titleInput?.value.trim() ?? "";
       if (title === "") {
         this.model.addError = "title is required";
         this.render();
         return;
       }
-      const priority = host.querySelector<HTMLSelectElement>("[data-tm-task-priority]")?.value as AddTaskInput["priority"];
-      void this.performAddTask({
+      const priority = this.addTaskPriority;
+      const dependencies = (host.querySelector<HTMLInputElement>("[data-tm-task-dependencies]")?.value ?? "")
+        .split(",").map((id) => id.trim()).filter((id) => id !== "");
+      const input: AddTaskInput = {
         title,
         description: host.querySelector<HTMLTextAreaElement>("[data-tm-task-description]")?.value ?? "",
         details: host.querySelector<HTMLTextAreaElement>("[data-tm-task-details]")?.value ?? "",
         priority,
-      });
+      };
+      if (this.addTaskLane !== "To do") input.status = this.addTaskLane === "In progress" ? "in-progress" : "done";
+      if (dependencies.length > 0) input.dependencies = dependencies;
+      void this.performAddTask(input);
     });
   }
 
@@ -970,6 +1319,13 @@ export class TaskmasterPanel {
     const ok = await pending;
     if (this.disposed) return;
     if (ok) {
+      this.promoteLastAdded = this.isMobileLayout();
+      this.mobileStatus = this.addTaskLane;
+      const laneScroll = this.container.querySelector<HTMLElement>(`[data-tm-column-scroll="${this.addTaskLane}"]`);
+      if (this.promoteLastAdded && laneScroll !== null) laneScroll.scrollTop = 0;
+      this.columnScrollTops.set(this.addTaskLane, 0);
+      this.mobileSearchOpen = false;
+      this.searchQuery = "";
       this.addTaskOpen = false;
       this.model.addError = null;
     }
@@ -997,6 +1353,7 @@ export class TaskmasterPanel {
   openAddPrd(): void {
     if (this.disposed) return;
     this.addTaskOpen = false;
+    this.boardOptionsOpen = false;
     this.addPrdOpen = true;
     this.resetAddPrd();
     this.render();
@@ -1016,6 +1373,9 @@ export class TaskmasterPanel {
     }
     this.dialogReturnSelector = '[data-tm-add-task="header"]';
     this.addPrdOpen = false;
+    this.boardOptionsOpen = false;
+    this.addTaskLane = this.isMobileLayout() ? this.mobileStatus : "To do";
+    this.addTaskPriority = "medium";
     this.addTaskOpen = true;
     this.model.addError = null;
     this.render();
@@ -1065,14 +1425,7 @@ export class TaskmasterPanel {
     if (dialog !== null) {
       if (typeof HTMLElement !== "undefined" && dialog instanceof HTMLElement) {
         this.dialogFocusCleanup = activateDialog(dialog, () => {
-          if (this.detailTaskID !== null) {
-            this.detailTaskID = null;
-            this.render();
-          } else if (this.addTaskOpen) {
-            this.exitAddTask();
-          } else {
-            this.exitAddPrd();
-          }
+          this.dismissModal();
         // Container focus unless a field is the surface's point: no focus
         // mark is drawn at open, and an auto-focused close control
         // would wear the keyboard wash immediately.

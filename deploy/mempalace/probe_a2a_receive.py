@@ -268,12 +268,15 @@ def probe_pi_family(probe: Probe, binary: str) -> None:
     (probe.root / "agent" / "models.json").write_text(PI_MODELS)
     flags = ["--no-session", "--no-tools", "--no-skills", "--no-extensions"]
     if binary == "omp":
-        flags = ["--no-session", "--no-tools", "--no-lsp", "--no-skills", "--no-rules", "--no-extensions"]
+        # OMP's restricted --no-tools mode refuses explicit extensions.
+        flags = ["--no-session", "--tools=", "--no-lsp", "--no-skills", "--no-rules", "--no-extensions"]
     # Observe native lifecycle events, never scrape a screen or a session file.
     (probe.root / "extension.mjs").write_text(
         f"import hook from {json.dumps(str(HOOKS / 'a2a-pi-hook.js'))};\n"
         'import {writeFileSync, appendFileSync} from "node:fs";\n'
         "export default function(pi) { hook(pi);\n"
+        # OMP still exposes report_issue with an empty tool selection.
+        'pi.on("tool_call", () => ({block: true, reason: "Tools are disabled in the receive probe"}));\n'
         'for (const n of ["session_start","agent_start","agent_end","session_shutdown"])\n'
         f'  pi.on(n, () => appendFileSync({json.dumps(str(probe.root / "events"))}, n+"\\n"));\n'
         'pi.on("agent_start", (_event, ctx) => {\n'

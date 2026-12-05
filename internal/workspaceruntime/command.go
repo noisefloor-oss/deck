@@ -34,20 +34,20 @@ func (execRunner) run(ctx context.Context, path string, args, env []string, inpu
 	if output.overflow {
 		return nil, ErrCommand
 	}
-	return output.Bytes(), err
+	return output.buffer.Bytes(), err
 }
 
 type boundedOutput struct {
-	bytes.Buffer
+	buffer   bytes.Buffer
 	overflow bool
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 64*1024 {
+	if b.buffer.Len()+len(p) > 64*1024 {
 		b.overflow = true
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 func exitCode(err error) int {

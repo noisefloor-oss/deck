@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,6 +41,33 @@ func TestTasksFirstProjectRoundTrip(t *testing.T) {
 	read, err = ReadTasksWithEngine(ctx, binaries.noise, p.CanonicalPath)
 	if err != nil || read["main"].Tasks[0].Status != "done" {
 		t.Fatalf("refresh status: %+v, %v", read, err)
+	}
+	inProgress, err := h.addTask(ctx, p.ID, AddTaskInput{
+		Title: "Reading view", Description: "One screen", Details: "Keep the board canonical",
+		Priority: "high", Status: "in-progress", Dependencies: []string{added.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err = ReadTasksWithEngine(ctx, binaries.noise, p.CanonicalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := findTask(read["main"].Tasks, inProgress.ID, "")
+	if created == nil || created.Status != "in-progress" || len(created.Dependencies) != 1 ||
+		fmt.Sprint(created.Dependencies[0]) != added.ID {
+		t.Fatalf("created task: %+v", created)
+	}
+	_, err = h.addTask(ctx, p.ID, AddTaskInput{
+		Title: "Unknown prerequisite", Priority: "medium", Dependencies: []string{"404"},
+	})
+	var addErr *addTaskExitError
+	if !errors.As(err, &addErr) {
+		t.Fatalf("unknown dependency = %v, want engine add failure", err)
+	}
+	read, err = ReadTasksWithEngine(ctx, binaries.noise, p.CanonicalPath)
+	if err != nil || len(read["main"].Tasks) != 2 {
+		t.Fatalf("unknown dependency mutated the store: %+v, %v", read, err)
 	}
 	if _, err := os.Stat(filepath.Join(p.CanonicalPath, ".git", "noise-tasks", "tasks.sqlite")); err != nil {
 		t.Fatal(err)

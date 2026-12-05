@@ -273,8 +273,8 @@ func TestPublicRunnerRouting(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s/%s has unexpected runner type", file, name)
 			}
-			// Existing backend selector owns this dynamic route.
-			if name == "native-worker" {
+			// Dedicated tests cover these release backend selectors.
+			if name == "native-worker" || name == "bwrap-proof" {
 				continue
 			}
 			rows := []map[string]any{{}}
@@ -290,17 +290,21 @@ func TestPublicRunnerRouting(t *testing.T) {
 			}
 			for _, row := range rows {
 				arch := "ARM64"
-				if name == "bwrap-proof" || file == "public-image.yaml" || row["arch"] == "amd64" {
+				if file == "public-image.yaml" || row["arch"] == "amd64" {
 					arch = "X64"
 				}
 				for _, scenario := range []struct {
-					repo, visibility string
-					hosted           bool
+					repo, visibility    string
+					hosted, localFastCI bool
 				}{
-					{"noisefloor-oss/deck", "public", true},
-					{"private-owner/deck", "private", false},
-					{"noisefloor-oss/deck", "private", false},
-					{"mirror/deck", "public", false},
+					{"private-owner/deck", "private", false, true},
+					{"private-owner/deck", "internal", false, true},
+					{"noisefloor-oss/deck", "public", true, true},
+					{"noisefloor-oss/deck", "public", true, false},
+					{"private-owner/deck", "private", false, false},
+					{"noisefloor-oss/deck", "private", false, false},
+					{"mirror/deck", "public", false, false},
+					{"contributor/deck", "public", false, false},
 				} {
 					data, err := json.Marshal(row)
 					if err != nil {
@@ -309,15 +313,15 @@ func TestPublicRunnerRouting(t *testing.T) {
 					// Only the boolean and fromJSON grammar used above is supported.
 					// Unsupported functions or operators fail this evaluation.
 					script := `import json,sys
-expression,repo,visibility,row=sys.argv[1:]
+expression,repo,visibility,local_fast_ci,row=sys.argv[1:]
 row=json.loads(row)
 if not expression.startswith("${{"):
     print(json.dumps(expression))
     sys.exit(0)
 expression=expression.removeprefix("${{").removesuffix("}}").strip()
-expression=expression.replace("github.repository","repo").replace("github.event.repository.visibility","visibility").replace("matrix.os", "row['os']").replace("matrix.runner", "row['runner']").replace("&&"," and ").replace("||"," or ")
-print(json.dumps(eval(expression,{"__builtins__":{}},{"repo":repo,"visibility":visibility,"row":row,"fromJSON":json.loads})))`
-					output, err := exec.Command("python3", "-c", script, route, scenario.repo, scenario.visibility, string(data)).CombinedOutput()
+expression=expression.replace("vars.NOISEDECK_SELF_HOSTED_CI","local_fast_ci").replace("github.repository","repo").replace("github.event.repository.visibility","visibility").replace("matrix.os", "row['os']").replace("matrix.runner", "row['runner']").replace("&&"," and ").replace("||"," or ")
+print(json.dumps(eval(expression,{"__builtins__":{}},{"repo":repo,"visibility":visibility,"local_fast_ci":local_fast_ci,"row":row,"fromJSON":json.loads})))`
+					output, err := exec.Command("python3", "-c", script, route, scenario.repo, scenario.visibility, strconv.FormatBool(scenario.localFastCI), string(data)).CombinedOutput()
 					if err != nil {
 						t.Fatalf("%s/%s: %v %s", file, name, err, output)
 					}
@@ -335,12 +339,15 @@ print(json.dumps(eval(expression,{"__builtins__":{}},{"repo":repo,"visibility":v
 							want = "ubuntu-24.04"
 						}
 					}
-					if file == "ci-fast.yaml" {
+					if file == "release-acceptance.yaml" {
 						want = hostedCIRunner
 					}
-					// The toolchain proof uses the hosted x64 pool for private CI too.
-					if file == "release-acceptance.yaml" && name == "bwrap-proof" {
-						want = "ubuntu-24.04"
+					if file == "ci-fast.yaml" {
+						if scenario.localFastCI && scenario.visibility == "private" {
+							want = []any{"self-hosted", "Linux", "ARM64", "deck-ci-private", "ubuntu-24.04", "deck-ci-canary"}
+						} else {
+							want = hostedCIRunner
+						}
 					}
 					if !reflect.DeepEqual(actual, want) {
 						t.Errorf("%s/%s %s/%s arch %s: got %v want %v", file, name, scenario.repo, scenario.visibility, arch, actual, want)
@@ -348,5 +355,72 @@ print(json.dumps(eval(expression,{"__builtins__":{}},{"repo":repo,"visibility":v
 				}
 			}
 		}
+	}
+}
+
+func TestReleaseProofRunnerRouting(t *testing.T) {
+	var workflow struct {
+		Jobs map[string]struct {
+			RunsOn string `yaml:"runs-on"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(readWorkflow(t, "release-acceptance.yaml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	route := workflow.Jobs["bwrap-proof"].RunsOn
+	for _, tc := range []struct {
+		name, repo, optIn, ref, source, input, variable string
+		private, local                                  bool
+	}{
+		{"explicit local", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "self-hosted", "github", true, true},
+		{"configured auto", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "", "auto", true, true},
+		{"default hosted", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "", "", true, false},
+		{"explicit hosted", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "github", "self-hosted", true, false},
+		{"configured hosted", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "", "github", true, false},
+		{"Blacksmith backend", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "blacksmith", "", true, false},
+		{"repair candidate", "private-owner/deck", "private-owner/deck", "refs/heads/main", "candidate-sha", "self-hosted", "", true, false},
+		{"pull request", "private-owner/deck", "private-owner/deck", "refs/pull/1/merge", "", "self-hosted", "", true, false},
+		{"other private repository", "other/deck", "private-owner/deck", "refs/heads/main", "", "self-hosted", "", true, false},
+		{"missing opt-in", "private-owner/deck", "", "refs/heads/main", "", "self-hosted", "", true, false},
+		{"public repository", "private-owner/deck", "private-owner/deck", "refs/heads/main", "", "self-hosted", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const script = `import json, sys
+route, repo, opt_in, ref, source, backend, variable, private = sys.argv[1:]
+assert route.startswith("${{") and route.endswith("}}")
+expression = route[3:-2].strip()
+for key, name in {
+    "github.event.repository.private": "private",
+    "github.repository": "repo",
+    "github.ref": "ref",
+    "inputs.source_sha": "source",
+    "inputs.native_backend": "backend",
+    "vars.NOISEDECK_NATIVE_BACKEND": "variable",
+    "vars.NOISEDECK_PRIVATE_RELEASE_REPOSITORY": "opt_in",
+}.items():
+    expression = expression.replace(key, name)
+expression = expression.replace("&&", " and ").replace("||", " or ")
+def contains(values, value):
+    return value.lower() in values
+context = dict(repo=repo.lower(), opt_in=opt_in.lower(), ref=ref, source=source,
+               backend=backend, variable=variable,
+               private=json.loads(private), fromJSON=json.loads, contains=contains)
+print(json.dumps(eval("(" + expression + ")", {"__builtins__": {}}, context)))`
+			out, err := exec.Command("python3", "-c", script, route, tc.repo, tc.optIn, tc.ref, tc.source, tc.input, tc.variable, strconv.FormatBool(tc.private)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("evaluate runner route: %v %s", err, out)
+			}
+			var got any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatal(err)
+			}
+			var want any = "ubuntu-24.04"
+			if tc.local {
+				want = map[string]any{"group": "deck-private-release-window", "labels": "noisefloor-linux-amd64"}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("runner route = %v, want %v", got, want)
+			}
+		})
 	}
 }

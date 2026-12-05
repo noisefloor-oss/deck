@@ -1,6 +1,7 @@
 import test, { mock } from "node:test";
 import { WATCH_INTERVAL_MS } from "./assets-news.ts";
 import assert from "node:assert/strict";
+import { formatFileSize } from "../../lib/format.ts";
 import { ApiError } from "../../api/http.ts";
 import type { AssetDeleteFile, AssetDeleteResult, AssetListing } from "../../api/assets.ts";
 import { fixtureAssetListing } from "../../app/fixture-assets.ts";
@@ -9,11 +10,12 @@ import {
   DELETE_BATCH,
   UNCONFIRMED_REASON,
   countWord,
-  deleteTitle,
+  isDeletable,
   isImageAsset,
   outcomeDescription,
   outcomeFact,
   outcomeTitle,
+  totalSize,
   truncatedNote,
   type AssetOutcome,
 } from "./assets-panel.ts";
@@ -44,6 +46,9 @@ class FakeClient {
   async deleteProjectAssets(_project: string, files: AssetDeleteFile[]): Promise<AssetDeleteResult[]> {
     this.sent.push(files);
     return this.answer(files);
+  }
+  async uploadProjectFile(_project: string, dest: string, body: Blob): Promise<{ path: string; size: number }> {
+    return { path: dest, size: body.size };
   }
   subscribeProjectAssetEvents(_project: string, onChange: () => void, onClosed?: () => void): () => void {
     this.subscribed++;
@@ -200,6 +205,22 @@ test("only regular unlocked files join the selection", async () => {
   assert.equal(model.selectedCount, 0);
 });
 
+test("select all picks every deletable file once and deselect all clears it", async () => {
+  const { model } = await opened();
+  const deletable = model.entries().filter(isDeletable);
+  model.selectAll();
+  assert.equal(model.deletableCount, 6);
+  assert.equal(model.selectedCount, 6);
+  assert.equal(model.summary, `6 selected · ${formatFileSize(totalSize(deletable))}`);
+  assert.equal(model.allSelected, true);
+  assert.equal(model.isSelected(".deck/build/worktrees/task-7"), false, "a locked folder stays out");
+  model.selectAll();
+  assert.equal(model.selectedCount, 6, "repeating Select all never duplicates a row");
+  model.clearSelection();
+  assert.equal(model.selectedCount, 0);
+  assert.equal(model.allSelected, false);
+});
+
 test("delete sends exactly the selected paths with the versions they were picked at", async () => {
   const { client, model } = await opened();
   const home = model.entries().find((entry) => entry.name === "home.png")!;
@@ -217,6 +238,18 @@ test("delete sends exactly the selected paths with the versions they were picked
   assert.deepEqual(outcomes.map((o) => o.outcome), ["deleted", "deleted"]);
   assert.equal(model.selectedCount, 0);
   assert.ok(!model.entries().some((entry) => entry.path === home.path), "a deleted file leaves the list");
+});
+
+test("Select all preserves the version of an already selected row after a rewrite", async () => {
+  const { client, model } = await opened();
+  const home = model.entries().find((entry) => entry.name === "home.png")!;
+  model.toggle(home.path);
+  client.listing.locations[0]!.entries[0]!.version = "2-rewritten";
+  await model.refresh();
+  model.selectAll();
+  await model.delete();
+  const sent = client.sent.flat().find((file) => file.path === home.path);
+  assert.equal(sent?.version, home.version, "bulk selection never replaces an earlier version pin");
 });
 
 test("skipped and unanswered files stay with their outcome until the next scan", async () => {
@@ -291,8 +324,6 @@ test("the outcome sentences count in words up to nine", () => {
   assert.equal(outcomeDescription(make(Array.from({ length: 12 }, () => "skipped"))), "12 were skipped and nothing was done to them.");
   assert.equal(countWord(9, true), "Nine");
   assert.equal(countWord(10), "10");
-  assert.equal(deleteTitle(1), "Delete 1 file?");
-  assert.equal(deleteTitle(5), "Delete 5 files?");
 });
 
 test("only image files under the preview bound get a thumbnail", () => {
@@ -302,4 +333,343 @@ test("only image files under the preview bound get a thumbnail", () => {
   assert.ok(!isImageAsset({ ...icon!, size: listing.preview_max_bytes + 1 }, listing.preview_max_bytes));
   assert.ok(!isImageAsset(listing.locations[3]!.entries[0]!, listing.preview_max_bytes));
   assert.ok(!isImageAsset(listing.locations[1]!.entries[0]!, listing.preview_max_bytes));
+});
+
+class UploadClient extends FakeClient {
+  uploads: { dest: string; body: Blob; consent: unknown }[] = [];
+  outcome: Error | null = null;
+  outcomeFor?: (dest: string) => Error | { path: string; size: number } | Promise<{ path: string; size: number }> | null;
+  override async uploadProjectFile(_project: string, dest: string, body: Blob, consent?: unknown): Promise<{ path: string; size: number }> {
+    this.uploads.push({ dest, body, consent });
+    const answer = this.outcomeFor ? this.outcomeFor(dest) : this.outcome;
+    if (answer instanceof Error) throw answer;
+    if (answer instanceof Promise) {
+      const settled = await answer;
+      if (settled instanceof Error) throw settled;
+      return settled;
+    }
+    if (answer !== null && answer !== undefined) return answer;
+    return { path: dest, size: body.size };
+  }
+}
+
+test("upload writes each picked file into .deck/assets/<name>", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const file = new File(["x"], "shot.png");
+  await model.upload([file]);
+  assert.deepEqual(client.uploads.map((u) => u.dest), [".deck/assets/shot.png"]);
+  assert.equal(client.lists >= 2, true, "the listing is read back after the upload");
+});
+
+test("a conflict is held with the server's observed version and replace approves exactly that file", async () => {
+  const client = new UploadClient();
+  const existing = { name: "shot.png", dir: false, size: 3, mtime: "2026-01-01T00:00:00Z", version: "v-old" };
+  client.outcome = new ApiError(409, "conflict", "shot.png already exists", { reason: "exists", message: "shot.png already exists", existing });
+  const { model } = await opened(client);
+  await model.upload([new File(["x"], "shot.png")]);
+  assert.equal(model.conflict?.name, "shot.png");
+  assert.equal(model.conflict?.existing.version, "v-old");
+  client.outcome = null;
+  await model.replaceConflict();
+  assert.deepEqual(client.uploads.at(-1), {
+    dest: ".deck/assets/shot.png", body: client.uploads.at(-1)!.body, consent: { version: "v-old" },
+  });
+});
+
+test("a non-conflict failure is reported as an error and the listing refreshes", async () => {
+  const client = new UploadClient();
+  client.outcome = new Error("network down");
+  const { model } = await opened(client);
+  await model.upload([new File(["x"], "shot.png")]);
+  assert.equal(model.conflict, null);
+  assert.deepEqual(model.uploadErrors, ["shot.png: network down"]);
+  assert.equal(client.lists >= 2, true);
+});
+
+test("a conflict in the middle of a selection does not drop the rest of the batch", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const conflict = { name: "existing.png", dir: false, size: 2, mtime: "2026-01-01T00:00:00Z", version: "v-old" };
+  client.outcomeFor = (dest) => dest === ".deck/assets/existing.png"
+    ? new ApiError(409, "conflict", "existing.png already exists", { reason: "exists", message: "existing.png already exists", existing: conflict })
+    : null;
+  const files = [new File(["a"], "first.png"), new File(["b"], "existing.png"), new File(["c"], "last.png")];
+  await model.upload(files);
+  assert.equal(model.conflict?.name, "existing.png");
+  // The tail was not dropped: first.png and last.png were both placed.
+  assert.deepEqual(client.uploads.map((u) => u.dest).filter((d) => d !== ".deck/assets/existing.png"), [".deck/assets/first.png", ".deck/assets/last.png"]);
+  client.outcomeFor = () => null;
+  await model.replaceConflict();
+  assert.equal(model.conflict, null, "a successful replacement retires the conflict");
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-old" });
+  assert.deepEqual(client.uploads.at(-1)!.dest, ".deck/assets/existing.png");
+  assert.equal(client.lists >= 2, true, "the listing refreshes after the answer");
+});
+
+test("cancel after a conflict still settles the rest of the batch", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  client.outcomeFor = (dest) => dest === ".deck/assets/existing.png"
+    ? new ApiError(409, "conflict", "existing.png already exists", { reason: "exists", message: "existing.png already exists", existing: { name: "existing.png", dir: false, size: 2, mtime: "2026-01-01T00:00:00Z", version: "v-old" } })
+    : null;
+  const files = [new File(["a"], "first.png"), new File(["b"], "existing.png"), new File(["c"], "last.png")];
+  await model.upload(files);
+  model.dismissConflict();
+  assert.equal(model.conflict, null);
+  assert.deepEqual(client.uploads.map((u) => u.dest).filter((d) => d !== ".deck/assets/existing.png"), [".deck/assets/first.png", ".deck/assets/last.png"]);
+  assert.equal(client.lists >= 2, true, "the listing is read back after cancel");
+});
+
+test("a failed upload with an empty listing still reports the error", async () => {
+  const client = new UploadClient();
+  client.listing.locations = [];
+  client.outcome = new Error("network down");
+  const { model } = await opened(client);
+  await model.upload([new File(["x"], "shot.png")]);
+  assert.deepEqual(model.uploadErrors, ["shot.png: network down"]);
+  assert.equal(client.lists >= 2, true);
+});
+
+test("a second Replace uses only the freshly approved version", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const older = { name: "shot.png", dir: false, size: 3, mtime: "2026-01-01T00:00:00Z", version: "v-old" };
+  client.outcome = new ApiError(409, "conflict", "shot.png already exists", { reason: "exists", message: "shot.png already exists", existing: older });
+  await model.upload([new File(["x"], "shot.png")]);
+  assert.equal(model.conflict?.existing.version, "v-old");
+  const fresher = { name: "shot.png", dir: false, size: 3, mtime: "2026-01-02T00:00:00Z", version: "v-new" };
+  client.outcome = new ApiError(409, "conflict", "shot.png changed since approval", { reason: "changed", message: "shot.png changed since approval", existing: fresher });
+  await model.replaceConflict();
+  assert.equal(model.conflict?.existing.version, "v-new", "the fresh 409 keeps the file and its newly observed version");
+  client.outcome = null;
+  await model.replaceConflict();
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-new" });
+  assert.equal(model.conflict, null);
+});
+
+test("two conflicts are queued and answered in order", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const a = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-a" };
+  const b = { name: "b.png", dir: false, size: 2, mtime: "2026-01-02T00:00:00Z", version: "v-b" };
+  const seen = new Set<string>();
+  client.outcomeFor = (dest) => {
+    if (seen.has(dest)) return null;
+    if (dest !== ".deck/assets/a.png" && dest !== ".deck/assets/b.png") return null;
+    seen.add(dest);
+    return new ApiError(409, "conflict", "exists", { reason: "exists", message: `${dest} already exists`, existing: dest === ".deck/assets/a.png" ? a : b });
+  };
+  const files = [new File(["a"], "a.png"), new File(["b"], "b.png"), new File(["c"], "c.png")];
+  await model.upload(files);
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["a.png", "b.png"]);
+  await model.replaceConflict();
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["b.png"]);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-a" });
+  await model.replaceConflict();
+  assert.deepEqual(model.conflictQueue, []);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-b" });
+  assert.equal(client.lists >= 2, true, "the listing refreshes after the queue settles");
+});
+
+test("cancel retires a conflict and the next one is asked", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const a = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-a" };
+  const b = { name: "b.png", dir: false, size: 2, mtime: "2026-01-02T00:00:00Z", version: "v-b" };
+  const seen = new Set<string>();
+  client.outcomeFor = (dest) => {
+    if (seen.has(dest)) return null;
+    if (dest !== ".deck/assets/a.png" && dest !== ".deck/assets/b.png") return null;
+    seen.add(dest);
+    return new ApiError(409, "conflict", "exists", { reason: "exists", message: `${dest} already exists`, existing: dest === ".deck/assets/a.png" ? a : b });
+  };
+  await model.upload([new File(["a"], "a.png"), new File(["b"], "b.png")]);
+  model.dismissConflict();
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["b.png"]);
+  model.dismissConflict();
+  assert.deepEqual(model.conflictQueue, []);
+});
+
+test("dismissal and a second Replace are blocked while a response is pending", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const a = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-a" };
+  const b = { name: "b.png", dir: false, size: 2, mtime: "2026-01-02T00:00:00Z", version: "v-b" };
+  client.outcomeFor = (dest) => dest === ".deck/assets/a.png" || dest === ".deck/assets/b.png"
+    ? new ApiError(409, "conflict", "exists", { reason: "exists", message: `${dest} already exists`, existing: dest === ".deck/assets/a.png" ? a : b })
+    : null;
+  await model.upload([new File(["a"], "a.png"), new File(["b"], "b.png")]);
+  const firstResponse = deferred<{ path: string; size: number }>();
+  client.outcomeFor = () => firstResponse.promise;
+  const first = model.replaceConflict();
+  assert.equal(client.uploads.length, 3);
+  assert.equal(model.replacingBusy, true);
+  model.dismissConflict();
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 3, "a second choice cannot send another request");
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["a.png", "b.png"]);
+  firstResponse.resolve({ path: ".deck/assets/a.png", size: 1 });
+  await first;
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["b.png"], "the successful response retires only the captured item");
+  assert.equal(model.replacingBusy, false);
+
+  const secondResponse = deferred<{ path: string; size: number }>();
+  client.outcomeFor = () => secondResponse.promise;
+  const second = model.replaceConflict();
+  assert.equal(client.uploads.length, 4);
+  secondResponse.resolve({ path: ".deck/assets/b.png", size: 2 });
+  await second;
+  assert.deepEqual(model.conflictQueue, []);
+});
+
+test("a fresh 409 during a pending response updates only the captured item", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const a = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-a" };
+  const b = { name: "b.png", dir: false, size: 2, mtime: "2026-01-02T00:00:00Z", version: "v-b" };
+  client.outcomeFor = (dest) => dest === ".deck/assets/a.png" || dest === ".deck/assets/b.png"
+    ? new ApiError(409, "conflict", "exists", { reason: "exists", message: `${dest} already exists`, existing: dest === ".deck/assets/a.png" ? a : b })
+    : null;
+  await model.upload([new File(["a"], "a.png"), new File(["b"], "b.png")]);
+  const firstResponse = deferred<{ path: string; size: number }>();
+  const fresh = { name: "a.png", dir: false, size: 2, mtime: "2026-01-03T00:00:00Z", version: "v-fresh" };
+  client.outcomeFor = () => firstResponse.promise;
+  const first = model.replaceConflict();
+  assert.equal(client.uploads.length, 3);
+  model.dismissConflict();
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["a.png", "b.png"]);
+  firstResponse.reject(new ApiError(409, "conflict", "changed", { reason: "changed", message: "a.png changed since approval", existing: fresh }));
+  await first;
+  assert.deepEqual(model.conflictQueue.map((c) => c.existing.version), ["v-fresh", "v-b"]);
+
+  const secondResponse = deferred<{ path: string; size: number }>();
+  client.outcomeFor = () => secondResponse.promise;
+  const second = model.replaceConflict();
+  assert.equal(client.uploads.length, 4);
+  secondResponse.resolve({ path: ".deck/assets/a.png", size: 2 });
+  await second;
+  assert.deepEqual(model.conflictQueue.map((c) => c.name), ["b.png"]);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-fresh" });
+
+  const thirdResponse = deferred<{ path: string; size: number }>();
+  client.outcomeFor = () => thirdResponse.promise;
+  const third = model.replaceConflict();
+  assert.equal(client.uploads.length, 5);
+  thirdResponse.resolve({ path: ".deck/assets/b.png", size: 2 });
+  await third;
+  assert.deepEqual(model.conflictQueue, []);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-b" });
+});
+
+test("replacement waits for the initial batch to finish its trailing files", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const existing = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-a" };
+  const trailing = deferred<{ path: string; size: number }>();
+  client.outcomeFor = (dest) => dest === ".deck/assets/a.png"
+    ? new ApiError(409, "conflict", "exists", { reason: "exists", message: "a.png exists", existing })
+    : trailing.promise;
+  const batch = model.upload([new File(["a"], "a.png"), new File(["b"], "b.png")]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.uploads.length, 2);
+  assert.equal(model.conflict?.name, "a.png");
+  assert.equal(model.replacingBusy, true);
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 2, "Replace cannot overlap the trailing upload");
+  trailing.resolve({ path: ".deck/assets/b.png", size: 1 });
+  await batch;
+  assert.equal(model.replacingBusy, false);
+  client.outcomeFor = () => null;
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 3);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-a" });
+  assert.equal(model.conflict, null);
+});
+
+test("an upload refresh cannot join a scan runner that has already finished", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const response = deferred<{ path: string; size: number }>();
+  client.outcomeFor = () => response.promise;
+  const uploading = model.upload([new File(["a"], "a.png")]);
+  const refreshed = model.refresh();
+  await Promise.resolve();
+  const updated = structuredClone(client.listing);
+  updated.scanned = "2026-10-18T12:00:01Z";
+  client.listing = updated;
+  response.resolve({ path: ".deck/assets/a.png", size: 1 });
+  await uploading;
+  await refreshed;
+  assert.equal(model.listing?.scanned, updated.scanned);
+  assert.equal(client.lists, 3, "the post-upload request starts a fresh scan");
+});
+
+test("replacement waits for a scan that was already running and its follow-up", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const old = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-old" };
+  const fresh = { ...old, version: "v-fresh" };
+  client.outcome = new ApiError(409, "conflict", "exists", { reason: "exists", message: "a.png already exists", existing: old });
+  await model.upload([new File(["a"], "a.png")]);
+  const scans: ReturnType<typeof deferred<AssetListing>>[] = [];
+  client.listProjectAssets = () => {
+    const scan = deferred<AssetListing>();
+    scans.push(scan);
+    return scan.promise;
+  };
+  const outside = model.refresh();
+  client.outcome = new ApiError(409, "conflict", "changed", { reason: "changed", message: "a.png changed", existing: fresh });
+  let settled = false;
+  const replacement = model.replaceConflict().then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.uploads.length, 2);
+  assert.equal(model.replacingBusy, true);
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 2);
+
+  scans[0]!.resolve(client.listing);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(scans.length, 2, "the replacement folds into one follow-up scan");
+  assert.equal(settled, false, "the first scan alone does not settle replacement");
+  assert.equal(model.replacingBusy, true);
+  scans[1]!.resolve(client.listing);
+  await outside;
+  await replacement;
+  assert.equal(model.replacingBusy, false);
+  assert.equal(model.conflict?.existing.version, "v-fresh");
+
+  client.listProjectAssets = async () => structuredClone(client.listing);
+  client.outcome = null;
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 3);
+  assert.equal(model.conflict, null);
+});
+
+test("a pending post-conflict refresh keeps further choices blocked", async () => {
+  const client = new UploadClient();
+  const { model } = await opened(client);
+  const old = { name: "a.png", dir: false, size: 1, mtime: "2026-01-01T00:00:00Z", version: "v-old" };
+  const fresh = { ...old, version: "v-fresh" };
+  client.outcome = new ApiError(409, "conflict", "exists", { reason: "exists", message: "a.png already exists", existing: old });
+  await model.upload([new File(["a"], "a.png")]);
+  client.outcome = new ApiError(409, "conflict", "changed", { reason: "changed", message: "a.png changed", existing: fresh });
+  const scan = deferred<AssetListing>();
+  client.listProjectAssets = () => scan.promise;
+  const first = model.replaceConflict();
+  await Promise.resolve();
+  assert.equal(model.replacingBusy, true);
+  assert.equal(client.uploads.length, 2);
+  await model.replaceConflict();
+  model.dismissConflict();
+  assert.equal(client.uploads.length, 2);
+  assert.equal(model.conflict?.existing.version, "v-fresh");
+  scan.resolve(client.listing);
+  await first;
+  assert.equal(model.replacingBusy, false);
+  client.outcome = null;
+  await model.replaceConflict();
+  assert.equal(client.uploads.length, 3);
+  assert.deepEqual(client.uploads.at(-1)!.consent, { version: "v-fresh" });
+  assert.equal(model.conflict, null);
 });

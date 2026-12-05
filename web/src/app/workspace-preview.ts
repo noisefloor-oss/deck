@@ -588,6 +588,10 @@ const assets = new AssetsPanel(region(root, "assets-body"), assetsModel, {
 const tmModel = new TaskmasterPanelModel(api, fixtureProject.id);
 const tm = new TaskmasterPanel(region(root, "tasks-body"), tmModel, {
   onClose: () => panels.close(),
+  onOpenPrd: (path) => {
+    panels.set("files");
+    void filesModel.openFile(path).then(() => files.render());
+  },
 });
 const filesModel = new FilesPanelModel(api, fixtureProject.id, fixtureProject.canonical_path, {
   onChange: () => files.render(), onProgress: (record) => files.progress(record),
@@ -971,8 +975,8 @@ async function applyPreviewState(): Promise<void> {
       await filesModel.activate(entry);
       if (state.filesExpanded) filesModel.toggleExpanded();
       files.render();
-      // An image's decode or refusal settles after the request the <img>
-      // makes, so the page waits for it before it is marked reached.
+      // An image's fetch, decode or refusal settles after activation, so the
+      // page waits for it before it is marked reached.
       await imageSettled();
       if (state.viewer === "image-actual") {
         const actual = document.querySelector<HTMLElement>('[data-region="files"] [data-files-zoom="actual"]');
@@ -1065,7 +1069,7 @@ const COMP_ASSET_PICKS = [
 
 // applyAssetsState reaches the Assets axis the way a user does: rows
 // are picked through the model the row click drives, and the delete goes
-// through the same call the consent's button makes. The after states answer
+// through the model's direct delete path. The after states answer
 // it the way a partly refused delete does: two files deleted, one
 // changed since it was picked, one the filesystem refused, and one the
 // answer never mentioned, which the panel reports as unconfirmed.
@@ -1092,7 +1096,6 @@ async function applyAssetsState(): Promise<void> {
     if (state.dialog === "delete-outcome") assets.openOutcome();
     else assetsModel.dismissOutcome();
   }
-  if (state.dialog === "delete-assets") assets.openConfirm();
   // The reference draws the resting, pointer-driven panel with no focus ring.
   if (state.dialog === null) (document.activeElement as HTMLElement | null)?.blur();
 }

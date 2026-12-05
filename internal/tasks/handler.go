@@ -157,7 +157,7 @@ func (h *Handler) Tasks(w http.ResponseWriter, r *http.Request) {
 // maps process outcomes.
 func (h *Handler) AddTask(w http.ResponseWriter, r *http.Request) {
 	var input AddTaskInput
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, (3*addTaskMaxFieldSize)+1024))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, (4*addTaskMaxFieldSize)+1024))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&input); err != nil {
 		h.err(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -170,6 +170,7 @@ func (h *Handler) AddTask(w http.ResponseWriter, r *http.Request) {
 	result, err := h.addTask(r.Context(), r.PathValue("id"), input)
 	if err != nil {
 		var exitErr *addTaskExitError
+		var statusErr *addTaskStatusError
 		switch {
 		case errors.Is(err, project.ErrNotFound):
 			h.err(w, http.StatusNotFound, "not_found", "project not found")
@@ -181,6 +182,9 @@ func (h *Handler) AddTask(w http.ResponseWriter, r *http.Request) {
 			h.err(w, http.StatusConflict, "task_state_blocked", err.Error())
 		case errors.As(err, &exitErr):
 			h.err(w, http.StatusUnprocessableEntity, "task_add_failed", "noise tasks add exited unsuccessfully")
+		case errors.As(err, &statusErr):
+			h.err(w, http.StatusUnprocessableEntity, "task_add_failed",
+				fmt.Sprintf("task %s was created, but its lane could not be changed", statusErr.id))
 		default:
 			h.log.Error().Err(err).Msg("taskmaster add task failed")
 			h.err(w, http.StatusInternalServerError, "internal", "could not add task")

@@ -1,8 +1,8 @@
 // Deterministic browser probe for the Assets panel: the fourth
-// docked panel, its selection, the delete consent and the outcome. Drives the
+// docked panel, bulk selection, direct deletion and the outcome. Drives the
 // BUILT live page against a mocked authenticated API, so it can assert on the
 // exact requests the panel sends: the scan, the change feed, and the delete
-// body. The phone sheet is checked on the built preview.
+// body. The phone outcome sheet is checked on the built preview.
 //
 // Usage: pnpm build && node tools/assets-panel-probe.mjs
 import assert from "node:assert/strict";
@@ -70,6 +70,16 @@ const deletes = [];
 let deleteMode = "answer";
 let releaseDelete;
 const deleteReleased = new Promise((resolveDelete) => { releaseDelete = resolveDelete; });
+const uploads = [];
+let uploadMode = "answer";
+let conflictReturned = false;
+const postConflictRequests = new Set();
+let exerciseConflictResponseRace = false;
+let releaseUpload = () => {};
+let uploadReleased = Promise.resolve();
+const holdUpload = () => {
+  uploadReleased = new Promise((resolveUpload) => { releaseUpload = resolveUpload; });
+};
 let releaseChange;
 let changeDelivered = false;
 let feedFailure = false;
@@ -164,8 +174,30 @@ try {
       imageRequestCount++;
       return json(404, { error: "not_found", message: "no such file in the project" });
     }
+    if (method === "POST" && path === `/api/projects/${project.id}/files`) {
+      assert.equal(request.headers()["x-csrf-token"], "probe-csrf");
+      const dest = url.searchParams.get("path");
+      const replace = url.searchParams.get("replace");
+      uploads.push({ dest, replace, expectedVersion: url.searchParams.get("expected_version") });
+      const mode = uploadMode;
+      if (mode !== "answer") await uploadReleased;
+      if (mode === "conflict" && replace !== "1") {
+        conflictReturned = true;
+        return json(409, {
+          error: "conflict", message: "conflict.png already exists", reason: "exists",
+          existing: { name: "conflict.png", dir: false, size: 3, mtime: new Date(now).toISOString(), version: "upload-v-old" },
+        });
+      }
+      return json(201, { path: dest, size: 1 });
+    }
     if (method === "GET" && path === `/api/projects/${project.id}/assets`) {
       scans++;
+      if (conflictReturned) {
+        postConflictRequests.add(request);
+        if (exerciseConflictResponseRace) await new Promise((resolveDelay) => setTimeout(resolveDelay, 1500));
+      } else if (exerciseConflictResponseRace) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 500));
+      }
       return json(200, listing());
     }
     if (method === "GET" && path === `/api/projects/${project.id}/assets/events`) {
@@ -264,13 +296,68 @@ try {
   // Closing Assets for Files restarts the count's read; reopening rescans.
   await eventuallyEqual(() => scans, 4, "reopening rescans");
 
+  // ---- upload: immediate busy state and a conflict that finishes after close ----
+  const uploadButton = region.locator("[data-assets-upload]");
+  const uploadInput = region.locator("[data-assets-input]");
+  holdUpload();
+  uploadMode = "hold";
+  await uploadInput.setInputFiles({ name: "plain.png", mimeType: "image/png", buffer: Buffer.from("plain") });
+  await eventuallyEqual(() => uploads.length, 1, "the file input sends the upload");
+  assert.equal(await uploadButton.isDisabled(), true, "the pending upload disables the button immediately");
+  uploadMode = "answer";
+  releaseUpload();
+  await eventuallyEqual(() => uploadButton.isDisabled(), false, "the settled upload re-enables the button");
+
+  holdUpload();
+  uploadMode = "conflict";
+  await uploadInput.setInputFiles({ name: "conflict.png", mimeType: "image/png", buffer: Buffer.from("conflict") });
+  await eventuallyEqual(() => uploads.length, 2, "the conflict upload is pending");
+  exerciseConflictResponseRace = true;
+  await page.locator("[data-live-files]").click();
+  await page.waitForFunction(() => document.querySelector('[data-region="assets"]')?.getAttribute("data-open") === "false");
+  const conflictResponse = page.waitForResponse((response) =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${project.id}/files` && response.status() === 409);
+  const postConflictRefresh = page.waitForResponse((response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === `/api/projects/${project.id}/assets` && postConflictRequests.has(response.request()));
+  uploadMode = "answer";
+  releaseUpload();
+  await conflictResponse;
+  const closedRefresh = await postConflictRefresh;
+  await closedRefresh.finished();
+  exerciseConflictResponseRace = false;
+  await page.evaluate(() => new Promise((resolveFrame) => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
+  const conflictDialog = page.locator('[data-region="modals"] [data-assets-dialog][aria-labelledby="assets-conflict-title"]');
+  assert.equal(await conflictDialog.count(), 0, "a conflict finishing after close opens no dialog");
+  await trigger.click();
+  await conflictDialog.waitFor();
+  assert.match(await conflictDialog.textContent(), /conflict.png/);
+  await conflictDialog.locator("[data-assets-replace]").click();
+  await conflictDialog.waitFor({ state: "detached" });
+  assert.deepEqual(uploads.at(-1), {
+    dest: ".deck/assets/conflict.png", replace: "1", expectedVersion: "upload-v-old",
+  }, "Replace approves the version preserved while the panel was closed");
+
   // ---- selection ----
   const row = (path) => region.locator(`[data-asset-path="${path}"]`);
   const select = (path) => region.locator(`[data-asset-select="${path}"]`);
   const summary = region.locator("[data-assets-summary]");
   assert.equal(await summary.textContent(), "4 files · 634.0 KB");
-  assert.ok(await region.locator("[data-assets-delete]").isDisabled(), "Delete… is disabled with nothing selected");
-  assert.equal(await region.locator("[data-assets-clear]").count(), 0, "Clear shows only with a selection");
+  assert.ok(await region.locator("[data-assets-delete]").isDisabled(), "Delete is disabled with nothing selected");
+  assert.equal(await region.locator("[data-assets-clear]").count(), 0, "Deselect all shows only with a selection");
+  await region.locator("[data-assets-select-all]").focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await summary.textContent(), "4 selected · 634.0 KB");
+  assert.equal(await region.locator("[data-assets-clear]").evaluate((button) => button === document.activeElement), true,
+    "Select all moves focus to Deselect all when it disables itself");
+  assert.ok((await summary.boundingBox()).width > 100, "the bulk controls leave the selection summary readable");
+  assert.equal(await region.locator("[data-assets-clear]").count(), 1);
+  assert.equal(await region.locator("[data-assets-select-all]").isDisabled(), true, "Select all is disabled once every deletable row is selected");
+  assert.equal(await select(".deck/build/worktrees/task-7").count(), 0, "the locked folder cannot be selected, even in bulk");
+  await page.keyboard.press("Enter");
+  assert.equal(await summary.textContent(), "4 files · 634.0 KB");
+  assert.equal(await region.locator("[data-assets-select-all]").evaluate((button) => button === document.activeElement), true,
+    "Deselect all returns focus to Select all when it disappears");
+  assert.equal(await region.locator("[data-assets-clear]").count(), 0, "Deselect all clears the complete selection");
   await select(".deck/assets/home.png").click();
   await select(".deck/runs/run-14.json").click();
   assert.equal(await select(".deck/assets/home.png").getAttribute("aria-checked"), "true");
@@ -294,36 +381,16 @@ try {
   await page.keyboard.press(" ");
   assert.equal(await summary.textContent(), "2 selected · 415.0 KB");
 
-  // ---- the consent: Escape cancels with nothing sent ----
-  await region.locator("[data-assets-delete]").click();
-  const confirm = page.locator('[data-region="modals"] [role="alertdialog"][data-assets-dialog="confirm"]');
-  await confirm.waitFor();
-  assert.equal(await confirm.locator("#assets-del-title").textContent(), "Delete 2 files?");
-  assert.ok(await confirm.evaluate((dialog) => dialog.contains(document.activeElement)), "focus moves into the consent");
-  assert.deepEqual(await confirm.locator("[data-assets-target]").evaluateAll((rows) => rows.map((r) => r.dataset.assetsTarget)),
-    [".deck/assets/home.png", ".deck/runs/run-14.json"]);
-  await page.keyboard.press("Escape");
-  await confirm.waitFor({ state: "detached" });
-  assert.equal(deletes.length, 0, "Escape sends nothing");
-  assert.equal(await summary.textContent(), "2 selected · 415.0 KB", "and keeps the selection");
-
-  // ---- confirm: exactly the selected path and version pairs ----
-  // While the answer is pending, focus stays trapped in the consent and
-  // Escape does not walk away from a request the workspace may be acting on.
+  // ---- direct deletion: exactly the selected path and version pairs, with
+  // no confirmation screen before the request ----
   deleteMode = "hold";
   await region.locator("[data-assets-delete]").click();
-  await confirm.waitFor();
-  await confirm.locator("[data-assets-confirm]").click();
-  await eventuallyEqual(() => deletes.length, 1, "the confirm sends the delete");
-  const focusInConfirm = () => confirm.evaluate((dialog) => dialog.contains(document.activeElement));
-  assert.ok(await focusInConfirm(), "a pending delete keeps focus in the consent");
+  await eventuallyEqual(() => deletes.length, 1, "Delete sends immediately without a confirmation step");
+  assert.equal(await page.locator('[data-region="modals"] [role="alertdialog"]').count(), 0, "no confirmation dialog appears");
+  assert.equal(await region.locator("[data-assets-delete]").isDisabled(), true, "the pending delete disables the button");
   await page.keyboard.press("Tab");
-  assert.ok(await focusInConfirm(), "Tab stays in the consent while the delete is pending");
-  await page.keyboard.press("Shift+Tab");
-  assert.ok(await focusInConfirm(), "Shift+Tab stays in the consent while the delete is pending");
   await page.keyboard.press("Escape");
-  assert.equal(await confirm.count(), 1, "Escape does not close the consent while the delete is pending");
-  assert.ok(await focusInConfirm());
+  assert.equal(await page.locator('[data-region="modals"] [role="alertdialog"]').count(), 0, "keyboard input opens no confirmation dialog");
   releaseDelete();
   deleteMode = "answer";
   const outcome = page.locator('[data-region="modals"] [role="dialog"][data-assets-dialog="outcome"]');
@@ -348,8 +415,7 @@ try {
   await select(".deck/assets/home-mobile.png").click();
   await select(".deck/assets/icon-512.png").click();
   await region.locator("[data-assets-delete]").click();
-  await confirm.waitFor();
-  await confirm.locator("[data-assets-confirm]").click();
+  assert.equal(await page.locator('[data-region="modals"] [role="alertdialog"]').count(), 0, "a failed request also skips confirmation");
   await outcome.waitFor();
   assert.deepEqual(await outcome.locator("[data-assets-outcome]").evaluateAll((rows) => rows.map((r) => r.dataset.assetsOutcome)), ["unconfirmed", "unconfirmed"]);
   assert.equal(await outcome.locator(".dialog-desc").textContent(), "Two deletes are unconfirmed — rescan to see whether they're still there.");
@@ -432,29 +498,35 @@ try {
   await closePage.waitForSelector("html[data-preview-state]");
   await closePage.locator("[data-workspace]").evaluate((workspace) => workspace.style.setProperty("--workspace-safe-area-top", "47px"));
   const closeHeader = closePage.locator("[data-assets-header]");
-  assert.equal(await closeHeader.evaluate((header) => getComputedStyle(header).paddingTop), "51px");
+  const closeChrome = await closeHeader.evaluate((header) => {
+    const style = getComputedStyle(header);
+    return { height: parseFloat(style.height), paddingTop: parseFloat(style.paddingTop), backdropFilter: style.backdropFilter };
+  });
+  assert.ok(Math.abs(closeChrome.paddingTop - 58.65) <= 0.01, "Assets clears the 47px blur line");
+  assert.ok(Math.abs(closeChrome.height - 112.65) <= 0.01, "Assets matches the Main and Tasks header boundary");
+  assert.equal(closeChrome.backdropFilter, "none", "Assets mobile chrome is opaque");
   const closeBox = await closePage.locator("[data-assets-close]").boundingBox();
   const closeAppBox = await closePage.locator("#app").boundingBox();
-  assert.ok(closeBox.y >= closeAppBox.y + 47, "the close control starts below the top safe area");
+  assert.ok(closeBox.y >= closeAppBox.y + 58.65, "the close control starts below the blur line");
   await closePage.locator("[data-assets-close]").tap();
   await closePage.waitForFunction(() => document.querySelector('[data-region="assets"]')?.getAttribute("data-open") === "false");
   await closePage.close();
 
-  // ---- the phone consent is a bottom sheet with stacked actions ----
+  // ---- the phone outcome is a bottom sheet with stacked actions ----
   const sheetPage = await phone.newPage();
   sheetPage.on("pageerror", (error) => pageErrors.push(error.message));
-  await sheetPage.goto(`${origin}/preview.html?panel=assets&assets=selected&dialog=delete-assets&frame=phone`, { waitUntil: "networkidle" });
+  await sheetPage.goto(`${origin}/preview.html?panel=assets&assets=after&dialog=delete-outcome&frame=phone`, { waitUntil: "networkidle" });
   await sheetPage.waitForSelector("html[data-preview-state]");
   assert.equal(await sheetPage.locator("html[data-preview-error]").count(), 0);
-  const sheet = sheetPage.locator('[data-assets-dialog="confirm"]');
+  const sheet = sheetPage.locator('[data-assets-dialog="outcome"]');
   const sheetBox = await sheet.boundingBox();
   const appBox = await sheetPage.locator("#app").boundingBox();
   assert.ok(Math.abs(sheetBox.y + sheetBox.height - (appBox.y + appBox.height)) <= 1.5, "the sheet sits on the bottom edge");
   assert.ok(Math.abs(sheetBox.width - appBox.width) <= 1.5, "the sheet fills the width");
-  const danger = await sheet.locator("[data-assets-confirm]").boundingBox();
-  const cancel = await sheet.locator("[data-assets-cancel]").boundingBox();
-  assert.ok(danger.y < cancel.y, "Delete stacks above Cancel");
-  assert.ok(Math.abs(danger.width - cancel.width) <= 0.5 && danger.height >= 48 - 0.5, "full-width 48px actions");
+  const done = await sheet.locator("[data-assets-done]").boundingBox();
+  const rescan = await sheet.locator("[data-assets-outcome-rescan]").boundingBox();
+  assert.ok(done.y < rescan.y, "Done stacks above Rescan");
+  assert.ok(Math.abs(done.width - rescan.width) <= 0.5 && done.height >= 48 - 0.5, "full-width 48px actions");
   await phone.close();
 
   assert.deepEqual(pageErrors, [], "no page threw");

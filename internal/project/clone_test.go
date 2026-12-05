@@ -257,6 +257,58 @@ func TestRetryingAFailedCloneAtItsEmptyDestinationRetiresTheOldJob(t *testing.T)
 	}
 }
 
+func TestCloneCanRecoverAfterResumePublicationFails(t *testing.T) {
+	for _, action := range []string{"resume", "discard", "start"} {
+		t.Run(action, func(t *testing.T) {
+			c, root, _ := testCloner(t)
+			refuse := filepath.Join(root, "REFUSE")
+			if err := os.WriteFile(refuse, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			req := CloneRequest{URL: "git@github.com:fable/private.git", Destination: filepath.Join(root, "private")}
+			first, err := c.Start(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, c, first.ID, CloneFailed)
+			if err := os.Remove(refuse); err != nil {
+				t.Fatal(err)
+			}
+			c.afterCreate = func(staged string) {
+				if err := os.Remove(staged); err != nil {
+					t.Fatalf("remove the unpublished retry directory: %v", err)
+				}
+			}
+			if _, err := c.Resume(first.ID); !errors.Is(err, ErrInvalidDir) {
+				t.Fatalf("resume should report its publication failure: %v", err)
+			}
+			c.afterCreate = nil
+
+			if action == "resume" {
+				resumed, err := c.Resume(first.ID)
+				if err != nil || resumed.ID != first.ID {
+					t.Fatalf("resume should retry the same job: %+v, %v", resumed, err)
+				}
+				waitFor(t, c, resumed.ID, CloneDone)
+				return
+			}
+			if action == "discard" {
+				if err := c.Discard(first.ID); err != nil {
+					t.Fatalf("discard should forget a job without a directory: %v", err)
+				}
+			}
+			retry, err := c.Start(req)
+			if err != nil {
+				t.Fatalf("start should accept the destination again: %v", err)
+			}
+			if _, err := c.Get(first.ID); !errors.Is(err, ErrCloneNotFound) {
+				t.Fatalf("the old job should be retired: %v", err)
+			}
+			waitFor(t, c, retry.ID, CloneDone)
+		})
+	}
+}
+
 func TestARetryNeverDeletesWhatLandedInTheEmptyDestination(t *testing.T) {
 	c, root, _ := testCloner(t)
 	refuse := filepath.Join(root, "REFUSE")

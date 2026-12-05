@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const privateCIRunner = `${{ github.repository == 'noisefloor-oss/deck' && github.event.repository.visibility == 'public' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","Linux","ARM64"]') }}`
+const fastCIRunner = `${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}`
 const hostedCIRunner = "ubuntu-24.04-arm"
 
 const privateCIAdmission = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
@@ -32,7 +32,7 @@ func TestHostedCIRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, job := range workflow.Jobs {
-		want := hostedCIRunner
+		want := fastCIRunner
 		if fmt.Sprint(job.RunsOn) != want {
 			t.Errorf("%s must use %s", name, want)
 		}

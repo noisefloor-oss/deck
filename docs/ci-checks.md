@@ -2,12 +2,18 @@
 
 ## Hosted validation
 
-Fast checks and CI timings use standard GitHub-hosted Ubuntu 24.04 ARM64
-runners in private and public repositories. Independent validation jobs can
-start in parallel without waiting for the local runner pool. Private jobs use
-the organization's included Actions compute; concurrency cancellation,
-lightweight PR preflight and change-aware merge-queue selection bound that
-usage. There is no fallback to a home runner when hosted capacity is unavailable.
+Public Fast checks and CI timings use standard GitHub-hosted Ubuntu 24.04
+ARM64 runners. With `NOISEDECK_SELF_HOSTED_CI=true`, trusted private-repository
+Fast checks use the single
+`deck-ci-canary` runner in the approved `deck-private-ci` Ubuntu 24.04 ARM64
+runner group, so private validation does not depend on hosted Actions billing
+or change architecture. Public and fork jobs never join that private pool;
+private self-hosted jobs queue when the lane is unavailable rather than
+silently moving onto another runner. CI
+timings and Go cache seeding remain on hosted ARM64. Independent hosted
+validation jobs can start in parallel; private jobs queue through the single
+canary runner. Concurrency cancellation, lightweight PR preflight and
+change-aware merge-queue selection bound their usage.
 
 Each source job detects its available CPUs with `nproc` and caps Go runtime,
 package build/test concurrency and tmux compilation at four CPUs. This uses
@@ -17,8 +23,8 @@ still use `GOMAXPROCS=1` and `-p 1`; the deploy suite still uses `-p 1`.
 Invalid CPU counts fail the setup step. Each job logs its selected CPU budget.
 
 Native release qualification and credentialed review keep their separately
-declared runners and trust restrictions. ARM64 validation does not certify
-another architecture.
+declared runners and trust restrictions. Private and public Fast checks both
+certify ARM64; this routing change does not certify another architecture.
 
 Private repositories disable fork PR workflow execution in GitHub's Actions
 policy, outside the candidate workflow's control. Public mirrors require
@@ -124,9 +130,9 @@ remain mandatory in the full suite. All test invocations retain `-count=1`.
 ## Jev credentials and repair advice
 
 `TYPESAFE_API_KEY` stays in the existing Actions repository secret and is
-received only by trusted-main code on the workflow-restricted
-`deck-trusted-review` runner group. The planner never checks out candidate
-source; the group admits only its explicitly listed main-branch workflows. The advisor
+received only by trusted-main code. The planner runs on GitHub-hosted Ubuntu
+ARM64 and checks out the trusted workflow commit. CI repair advice runs on the
+workflow-restricted `deck-trusted-review` group when CI heal is enabled. The advisor
 is not itself a required check: its absence selects the Python fallback,
 not a green exemption from tests. The existing repair workflow's Jev failure
 advice remains separate and does not acquire new repair authority.
@@ -187,9 +193,9 @@ changes a job to a persistent runner. Browser backend lanes retain their
 separate caches. Full main-branch manual validation can populate caches that
 subsequent PR and merge-queue runs can restore under GitHub's cache access rules.
 
-Parallel Go stays on ARM64. Qualifying an X64 runner still requires resolving
-the previously observed Fedora failures in task-workload-latch, boot identity
-capture and githubconnect process fixtures.
+Public and private parallel Go stay on ARM64. This routing change does not
+introduce the previously observed X64/Fedora failures in task-workload-latch,
+boot identity capture or githubconnect process fixtures.
 
 ### Reusable compilation baseline
 

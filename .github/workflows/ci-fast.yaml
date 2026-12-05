@@ -25,7 +25,7 @@ jobs:
       pull-requests: read
     # External fork changes require same-repository admission before certification.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.select.outputs.mode }}
@@ -65,7 +65,7 @@ jobs:
 
   documentation:
     needs: scope
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     steps:
       - name: Reject unadmitted external fork source
@@ -116,7 +116,7 @@ jobs:
   frontend:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'frontend')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -180,7 +180,7 @@ jobs:
     # servers do not serialize behind a UI shard. tools/browser.mjs launches
     # the pinned local Chromium when no sidecar is named.
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'probes')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 25
     steps:
       - name: Check out source
@@ -283,7 +283,7 @@ jobs:
   lint:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'lint')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -350,7 +350,7 @@ jobs:
   go-serialized:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'go-serialized')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -442,7 +442,7 @@ jobs:
   go-parallel:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'go-parallel')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -499,7 +499,7 @@ jobs:
   experiment-enabled:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'experiment-enabled')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -553,7 +553,7 @@ jobs:
     # hostile probe runs from inside the jail and must find nothing, and
     # the verdict channel must work.
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'jail-probe')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     steps:
       - name: Check out source
@@ -680,7 +680,7 @@ jobs:
   deploy-suite:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'deploy-suite')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 15
     env:
       # The double-build reproducibility proof costs ~100s of in-container
@@ -746,7 +746,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: [parallel, serialized, deploy]
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 45
     env:
       NOISEDECK_CI_FAST: "1"
@@ -871,7 +871,7 @@ jobs:
   fast-checks:
     if: always()
     needs: [scope, documentation, frontend, probes, lint, go-serialized, go-parallel, deploy-suite, experiment-enabled, jail-probe, source-export]
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.NOISEDECK_SELF_HOSTED_CI == 'true' && github.event.repository.visibility == 'private' && fromJSON('["self-hosted","Linux","ARM64","deck-ci-private","ubuntu-24.04","deck-ci-canary"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 5
     steps:
       - name: Reject unadmitted external fork source

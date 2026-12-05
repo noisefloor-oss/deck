@@ -217,6 +217,13 @@ export function sortFiles(field: string): string {
 }
 
 export const DOWNLOAD_THIS_FILE = "Download this file";
+export const COPY_ALL_TEXT = "Copy all text";
+export const COPY_IMAGE = "Copy this image";
+export const COPYING = "Copying";
+export const COPIED = "Copied";
+export const COPY_FAILED = "Copy failed. Try again";
+export const COPY_TEXT_UNAVAILABLE = "Copy text unavailable in this browser";
+export const COPY_IMAGE_UNAVAILABLE = "Image copy unavailable in this browser";
 export const VIEWER_EXPAND = "Expand the panel to fill the window";
 export const VIEWER_COLLAPSE = "Shrink the panel back beside the terminal";
 export const ZOOM_FIT = "Fit the whole image in the viewer";
@@ -227,6 +234,7 @@ export const REFRESH_FILE_LIST = "Read this folder again";
 export const ADD_PRD_TO_BOARD = "Add the PRD this board is parsed from";
 export const ADD_TASK_TO_BOARD = "Add a task to this board";
 export const CLOSE_TASK_BOARD = "Close the task board";
+export const OPEN_BOARD_OPTIONS = "Open board options";
 
 // Chats ledger. The row hints are the courier's own words:
 // the per-recipient breakdown is data, not prose, and is not catalogued.
@@ -238,10 +246,9 @@ export const UNFOLD_EARLIER_CHATS = "Show past chats";
 export const RESCAN_ASSETS = "Rescan the agent locations";
 export const CLOSE_ASSETS = "Close the assets panel";
 export const DELETE_ASSETS = "Delete the selected files from disk";
-export const CLEAR_ASSET_SELECTION = "Clear the selection";
 export const SELECT_ASSET = "Select this file for deleting";
-export const CANCEL_DELETING_ASSETS = "Keep these files; nothing is deleted";
-export const CONFIRM_DELETING_ASSETS = "Delete these files from disk on the workspace";
+export const SELECT_ALL_ASSETS = "Select every unlocked file for deleting";
+export const DESELECT_ALL_ASSETS = "Deselect every file";
 export const CLOSE_DELETE_OUTCOME = "Close the delete outcome";
 
 export const CHAT_SEEN_BY_NOBODY = "Seen by nobody yet";

@@ -207,7 +207,7 @@ async function runWidth(width, mobile, options = {}) {
         refuseNextAttach = false;
         peer.send(JSON.stringify({
           type: "error",
-          code: "attach_failed",
+          code: "fenced",
           message: "transient live-view preflight refusal",
         }));
         void peer.close();
@@ -715,6 +715,8 @@ async function runWidth(width, mobile, options = {}) {
   const draft = page.locator("[data-mobile-compose-input]");
   await draft.fill("saved offline draft");
   await openArrowPad(page);
+  // A fenced controller requires the manual path; an ordinary close reclaims.
+  await socket.send(JSON.stringify({ type: "error", code: "fenced", message: "Another controller took over" }));
   await socket.close();
   const reconnect = page.getByRole("button", { name: "Reconnect" });
   await reconnect.waitFor();

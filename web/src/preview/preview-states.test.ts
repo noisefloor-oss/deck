@@ -2,6 +2,7 @@
 // from its own params and round-trip back to its name, so the capture
 // harness and preview.ts cannot disagree about what a URL means.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   describeState,
@@ -17,6 +18,17 @@ test("every enumerated state parses from its own params and round-trips to its n
       entry.name,
       `${entry.name} should round-trip through parse + describe`,
     );
+  }
+});
+
+test("every Assets visual-diff route parses", () => {
+  const config = JSON.parse(readFileSync(new URL("../../../.visual-diff/visual-diff.json", import.meta.url), "utf8")) as {
+    states: Record<string, { route: { url: string } }>;
+  };
+  const states = Object.entries(config.states).filter(([name]) => /assets|delete/.test(name));
+  assert.ok(states.length > 0);
+  for (const [name, state] of states) {
+    assert.doesNotThrow(() => parsePreviewParams(new URL(state.route.url).searchParams), name);
   }
 });
 
@@ -177,7 +189,6 @@ test("the assets axis parses its six presentations and rejects anything else", (
     assert.equal(describeState(parsed).name, `assets-${assets}`);
   }
   assert.throws(() => parsePreviewParams(new URLSearchParams({ assets: "bogus" })), /invalid assets/);
-  assert.equal(describeState(parsePreviewParams(new URLSearchParams({ panel: "assets", assets: "selected", dialog: "delete-assets" }))).name, "delete-confirm");
   assert.equal(describeState(parsePreviewParams(new URLSearchParams({ panel: "assets", assets: "after", dialog: "delete-outcome" }))).name, "delete-outcome");
   assert.equal(describeState(parsePreviewParams(new URLSearchParams({ menu: "panels" }))).name, "menu-panels");
 });

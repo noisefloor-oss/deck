@@ -16,7 +16,6 @@ FULL_FAST_JOBS = frozenset({
     "source-export (parallel)", "source-export (serialized)", "source-export (deploy)",
     "probes (1)", "probes (2)", "probes (3)", "probes (previews)", "probes (gateway)",
 })
-LANES = (("self-hosted", "Linux", "ARM64", "native-linux"), ("self-hosted", "Linux", "X64", "native-linux"))
 
 
 def api(path, paginate=False):
@@ -152,43 +151,17 @@ def inspect(manifest, fetch=api):
                 blockers.append(workflow + ": disabled; enable only for the bounded qualification window")
             if moved:
                 blockers.append(workflow + ": main advanced; do not dispatch main as though it were the frozen candidate")
-    runners = get("runners", prefix + "/actions/runners?per_page=100", True)
-    inventory = [r for page in (runners or []) for r in page.get("runners", [])]
-    org = repo.split("/")[0]
-    groups = get("runner groups", "orgs/" + org + "/actions/runner-groups?per_page=100", True)
-    for page in groups or []:
-        for group in page.get("runner_groups", []):
-            if group.get("restricted_to_workflows"):
-                continue  # A workflow-restricted group is not a general release lane.
-            base = "orgs/" + org + "/actions/runner-groups/" + str(group["id"])
-            visibility = group.get("visibility")
-            eligible = visibility == "all" or (visibility == "private" and metadata and metadata.get("private"))
-            if visibility == "selected":
-                selected = get("group repositories " + str(group["id"]), base + "/repositories?per_page=100", True)
-                eligible = any(r.get("full_name") == repo for p in (selected or []) for r in p.get("repositories", []))
-            if eligible:
-                members = get("group runners " + str(group["id"]), base + "/runners?per_page=100", True)
-                inventory.extend(r for p in (members or []) for r in p.get("runners", []))
-    for lane in LANES:
-        matched = [r for r in inventory if r.get("status") == "online" and set(lane) <= {l["name"] for l in r.get("labels", [])}]
-        evidence["lane " + ",".join(lane)] = [{k: r.get(k) for k in ("name", "busy")} for r in matched]
-        if not matched:
-            blockers.append("no online native runner for " + ",".join(lane))
     declaration = get("reviewer declaration", prefix + "/contents/.noise/review.env?ref=" + sha)
     if declaration is None:
         blockers.append("reviewer declaration unavailable; repair before starting reviews")
     # The report contains operational metadata, never tokens or environment values.
     evidence.pop("reviewer declaration", None)
-    evidence.pop("runners", None)
-    for key in list(evidence):
-        if key == "runner groups" or key.startswith("group "):
-            evidence.pop(key)
     evidence.pop("repository", None)
     for workflow in WORKFLOWS:
         evidence.pop(workflow + " runs", None)
     return dict(version=1, candidate=manifest, main_advanced=moved,
                 ready=not blockers, blockers=blockers, evidence=evidence,
-                limits=["Not publication authority or a security waiver", "Runner eligibility does not prove available capacity", "CLI/policy compatibility and runtime image identity remain acceptance checks"])
+                limits=["Not publication authority or a security waiver", "GitHub Actions schedules hosted capacity", "CLI/policy compatibility and runtime image identity remain acceptance checks"])
 
 
 def main():

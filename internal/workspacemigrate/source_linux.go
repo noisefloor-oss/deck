@@ -91,15 +91,15 @@ func (c SourceConfig) validate() error {
 }
 
 type limitedBuffer struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.buffer.Len()+len(p) > b.limit {
 		return 0, ErrSource
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 func (c SourceConfig) engine(ctx context.Context, args ...string) ([]byte, error) {
@@ -117,7 +117,7 @@ func (c SourceConfig) engine(ctx context.Context, args ...string) ([]byte, error
 	if cmd.Run() != nil {
 		return nil, ErrSource
 	}
-	return output.Bytes(), nil
+	return output.buffer.Bytes(), nil
 }
 
 func inspectSource(ctx context.Context, run engineRead, id string) (sourceContainer, error) {

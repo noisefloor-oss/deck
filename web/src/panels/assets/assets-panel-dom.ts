@@ -1,13 +1,13 @@
 // The Assets panel's DOM shell: one section per agent location in the
-// server's order, rows you can pick for deleting, the delete
-// consent and its outcome. The shell draws what the model folded and owns
-// only which dialog is up. A row's ownership fact is a visible line, never a
-// hover: a lock replaces the checkbox, and the reason sits under the name.
+// server's order, rows you can pick for deleting, and the delete's outcome.
+// The shell draws what the model folded and owns only which dialog is up.
+// A row's ownership fact is a visible line, never a hover: a lock replaces
+// the checkbox, and the reason sits under the name.
 // Only paths are mono; counts, sizes and ages speak in the interface voice.
 import { escapeHtml } from "../../lib/escape.ts";
 import { formatFileSize, formatSince } from "../../lib/format.ts";
 import * as hints from "../../lib/hints.ts";
-import { GHOST_SM_BUTTON, ICON_BUTTON, SECONDARY_MD_BUTTON, PRIMARY_MD_BUTTON, MD_BUTTON_TYPE, SECONDARY_SM_TYPE } from "../../ui/controls.ts";
+import { GHOST_SM_BUTTON, ICON_BUTTON, SECONDARY_MD_BUTTON, PRIMARY_MD_BUTTON, SECONDARY_SM_TYPE } from "../../ui/controls.ts";
 import { activateDialog } from "../../ui/dialog-focus.ts";
 import { openModalScreen, returnFocus, type ModalScreen } from "../../ui/modal-host.ts";
 import { lucideIcon } from "../../ui/icons.ts";
@@ -16,15 +16,11 @@ import {
   AssetsPanelModel,
   OUTCOME_WORD,
   SCAN_BOUND,
-  deleteAction,
-  deleteTitle,
-  filesNoun,
   isDeletable,
   isImageAsset,
   outcomeDescription,
   outcomeFact,
   outcomeTitle,
-  totalSize,
   truncatedNote,
   type AssetOutcome,
 } from "./assets-panel.ts";
@@ -44,15 +40,13 @@ const MONO_CAPTION = "font-mono text-[min(var(--type-mono-size),calc(var(--type-
 const MONO_BODY_SM = "font-mono text-[min(var(--type-mono-size),calc(var(--type-body-sm-size)*var(--type-mono-xh-ratio)))]";
 
 const DANGER_SM_BUTTON = `flex h-7 flex-none items-center gap-1 rounded-control-sm border border-transparent bg-error px-2.5 ${SECONDARY_SM_TYPE} text-text-on-error transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45`;
-const DANGER_MD_BUTTON = `h-9 rounded-control border border-transparent bg-error px-(--control-px) ${MD_BUTTON_TYPE} text-text-on-error transition-colors hover:opacity-90 disabled:opacity-45 pointer-coarse:min-h-11`;
-
 const OUTCOME_TONE: Record<AssetOutcome["outcome"], { word: string; path: string }> = {
   deleted: { word: "text-text-secondary", path: "text-text-tertiary" },
   skipped: { word: "text-text-primary", path: "text-text-primary" },
   unconfirmed: { word: "text-warning-on-tint", path: "text-text-primary" },
 };
 
-type Dialog = "confirm" | "outcome" | null;
+type Dialog = "outcome" | "conflict" | null;
 
 export class AssetsPanel {
   private container: HTMLElement;
@@ -92,6 +86,8 @@ export class AssetsPanel {
     this.container.innerHTML = "";
   }
 
+  private lastConflictKey: string | null = null;
+
   render(): void {
     if (this.disposed) return;
     const list = this.container.querySelector<HTMLElement>("[data-assets-list]");
@@ -107,16 +103,42 @@ export class AssetsPanel {
     `;
     const next = this.container.querySelector<HTMLElement>("[data-assets-list]");
     if (next !== null) next.scrollTop = scrollTop;
-    if (focused !== null) this.container.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
+    if (focused !== null) {
+      const target = this.container.querySelector<HTMLElement>(focused);
+      target?.focus({ preventScroll: true });
+      if (document.activeElement !== target && (focused === "[data-assets-select-all]" || focused === "[data-assets-clear]")) {
+        this.container.querySelector<HTMLElement>("[data-assets-select-all]:enabled, [data-assets-clear]:enabled")
+          ?.focus({ preventScroll: true });
+      }
+    }
     this.bind();
     if (this.dialog === "outcome" && this.model.lastDelete === null) this.closeDialog(false);
+    const conflictKey = this.model.conflict === null ? null : `${this.model.conflict.name}@${this.model.conflict.existing.version}`;
+    const shouldPresent = this.model.isOpen && this.model.conflict !== null && !this.model.replacingBusy
+      && (this.dialog === null || conflictKey !== this.lastConflictKey);
+    if (shouldPresent) {
+      this.showDialog("conflict");
+      this.lastConflictKey = conflictKey;
+    } else if (this.model.conflict === null && this.dialog === "conflict") {
+      this.closeDialog(true);
+      this.lastConflictKey = null;
+    }
   }
 
   private bind(): void {
     this.container.querySelector("[data-assets-close]")?.addEventListener("click", () => this.cb.onClose?.());
     this.container.querySelector("[data-assets-rescan]")?.addEventListener("click", () => void this.model.refresh());
+    this.container.querySelector("[data-assets-select-all]")?.addEventListener("click", () => this.model.selectAll());
     this.container.querySelector("[data-assets-clear]")?.addEventListener("click", () => this.model.clearSelection());
-    this.container.querySelector("[data-assets-delete]")?.addEventListener("click", () => this.openConfirm());
+    this.container.querySelector("[data-assets-delete]")?.addEventListener("click", () => void this.deleteSelection());
+    const uploadButton = this.container.querySelector<HTMLButtonElement>("[data-assets-upload]");
+    const fileInput = this.container.querySelector<HTMLInputElement>("[data-assets-input]");
+    uploadButton?.addEventListener("click", () => fileInput?.click());
+    fileInput?.addEventListener("change", async () => {
+      const files = Array.from(fileInput.files ?? []);
+      fileInput.value = "";
+      if (files.length > 0) await this.model.upload(files);
+    });
     // A file that will not decode, or is gone by the time the image route
     // reads it, keeps the plain file glyph rather than a blank tile.
     for (const img of this.container.querySelectorAll<HTMLImageElement>("img[data-asset-img]")) {
@@ -140,6 +162,12 @@ export class AssetsPanel {
     return `
       <div data-assets-header class="chrome gap-2.5 pl-(--space-5) pr-(--space-4)">
         <h2 class="chrome-title flex-1">Assets</h2>
+        <span data-assets-upload-area class="relative flex-none">
+          <input data-assets-input type="file" multiple class="hidden">
+          <button type="button" data-assets-upload aria-label="Upload files into the assets folder" data-hint="${hints.UPLOAD_FILES_INTO_FOLDER}"
+            ${this.model.uploading ? "disabled" : ""}
+            class="${ICON_BUTTON} disabled:opacity-45 max-md:h-11">${lucideIcon("upload", 14)}</button>
+        </span>
         <button type="button" data-assets-rescan aria-label="Rescan" data-hint="${hints.RESCAN_ASSETS}"
           class="${ICON_BUTTON}">${lucideIcon("refresh-cw", 14)}</button>
         <button type="button" data-assets-close aria-label="Close assets" data-hint="${hints.CLOSE_ASSETS}"
@@ -158,6 +186,9 @@ export class AssetsPanel {
           </span>
         </div>`;
     }
+    const errors = m.uploadErrors.length > 0
+      ? `<div data-assets-upload-errors class="px-(--space-4) py-2 text-caption text-error" role="alert">${m.uploadErrors.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>`
+      : "";
     if (m.state === "unavailable") {
       return `<div data-assets-unavailable role="alert" class="p-5 text-body-sm text-text-tertiary">The agent locations could not be scanned: ${escapeHtml(m.error ?? "")}</div>`;
     }
@@ -168,7 +199,7 @@ export class AssetsPanel {
         </div>`
       : "";
     if (m.empty) {
-      return `${note}
+      return `${note}${errors}
         <div data-assets-empty class="flex flex-1 items-center justify-center">
           <div class="flex flex-col items-center gap-(--space-3) px-(--space-6) py-(--space-10) text-center">
             <span aria-hidden="true" class="text-text-tertiary">${lucideIcon("eye", 24)}</span>
@@ -182,12 +213,15 @@ export class AssetsPanel {
       <div data-assets-list class="flex min-h-0 flex-1 flex-col overflow-y-auto px-(--space-3) pt-(--space-1) pb-(--space-3)">
         ${m.locations.filter((location) => location.entries.length > 0).map((location) => this.locationHtml(location)).join("")}
       </div>
-      <div data-assets-footer class="flex h-12 flex-none items-center gap-(--space-2) border-t border-border pr-(--space-4) pl-(--space-5)">
-        <span data-assets-summary role="status" class="min-w-0 truncate text-body-sm ${selected ? "text-text-primary" : "text-text-tertiary"}">${escapeHtml(m.summary)}</span>
+      ${errors}
+      <div data-assets-footer class="flex min-h-12 flex-none flex-wrap items-center gap-(--space-2) border-t border-border px-(--space-4) py-2 pl-(--space-5)">
+        <span data-assets-summary role="status" class="w-full min-w-0 truncate text-body-sm ${selected ? "text-text-primary" : "text-text-tertiary"}">${escapeHtml(m.summary)}</span>
         <span class="ml-auto"></span>
-        ${selected ? `<button type="button" data-assets-clear data-hint="${hints.CLEAR_ASSET_SELECTION}" class="${GHOST_SM_BUTTON}">Clear</button>` : ""}
+        <button type="button" data-assets-select-all data-hint="${hints.SELECT_ALL_ASSETS}" ${m.allSelected || m.deleting ? "disabled" : ""}
+          class="${GHOST_SM_BUTTON} disabled:opacity-45">Select all</button>
+        ${selected ? `<button type="button" data-assets-clear data-hint="${hints.DESELECT_ALL_ASSETS}" class="${GHOST_SM_BUTTON}">Deselect all</button>` : ""}
         <button type="button" data-assets-delete data-hint="${hints.DELETE_ASSETS}" ${selected && !m.deleting ? "" : "disabled"}
-          class="${DANGER_SM_BUTTON}">${lucideIcon("trash-2", 14)}<span>Delete…</span></button>
+          class="${DANGER_SM_BUTTON}">${lucideIcon("trash-2", 14)}<span>Delete</span></button>
       </div>`;
   }
 
@@ -250,12 +284,6 @@ export class AssetsPanel {
     return `<span data-asset-thumb class="relative flex h-[30px] w-10 flex-none items-center justify-center overflow-hidden rounded-control-sm bg-surface-sunken text-text-tertiary outline outline-1 outline-border">${inner}</span>`;
   }
 
-  // openConfirm puts the consent up for the current selection.
-  openConfirm(): void {
-    if (this.model.selectedCount === 0 || this.model.deleting) return;
-    this.showDialog("confirm");
-  }
-
   // openOutcome shows the last delete's answer, if there is one.
   openOutcome(): void {
     if (this.model.lastDelete === null) return;
@@ -269,15 +297,9 @@ export class AssetsPanel {
     this.dialog = kind;
     this.dialogScreen = openModalScreen(modals, { dismiss: () => this.dismissDialog(), dismissOnScrim: false });
     const host = this.dialogScreen.element;
-    host.innerHTML = kind === "confirm" ? this.confirmHtml() : this.outcomeHtml();
+    host.innerHTML = kind === "outcome" ? this.outcomeHtml() : this.conflictHtml();
     const dialog = host.querySelector<HTMLElement>("[data-assets-dialog]")!;
-    if (kind === "confirm") {
-      host.querySelector("[data-assets-cancel]")?.addEventListener("click", () => this.closeDialog(true));
-      host.querySelector("[data-assets-dialog-close]")?.addEventListener("click", () => this.closeDialog(true));
-      host.querySelector("[data-assets-confirm]")?.addEventListener("click", () => void this.confirm());
-      this.dismissDialog = () => this.closeDialog(true);
-      this.releaseDialog = activateDialog(dialog, this.dismissDialog, "[data-assets-cancel]");
-    } else {
+    if (kind === "outcome") {
       const done = (): void => {
         this.closeDialog(true);
         this.model.dismissOutcome();
@@ -290,24 +312,54 @@ export class AssetsPanel {
       });
       this.dismissDialog = done;
       this.releaseDialog = activateDialog(dialog, done, "[data-assets-done]");
+    } else {
+      host.querySelector("[data-assets-replace]")?.addEventListener("click", async () => {
+        if (this.model.replacingBusy) return;
+        await this.model.replaceConflict();
+        if (this.model.conflict === null) this.closeDialog(true);
+      });
+      host.querySelector("[data-assets-cancel-conflict]")?.addEventListener("click", () => {
+        if (this.model.replacingBusy) return;
+        this.model.dismissConflict();
+        if (this.model.conflict !== null) {
+          this.showDialog("conflict");
+        } else {
+          this.closeDialog(true);
+        }
+      });
+      this.dismissDialog = () => {
+        if (this.model.replacingBusy) return;
+        this.model.dismissConflict();
+        if (this.model.conflict !== null) {
+          this.showDialog("conflict");
+        } else {
+          this.closeDialog(true);
+        }
+      };
+      this.releaseDialog = activateDialog(dialog, this.dismissDialog, "[data-assets-cancel-conflict]");
     }
   }
 
-  private async confirm(): Promise<void> {
-    const dialog = this.dialogScreen?.element.querySelector<HTMLElement>("[data-assets-dialog]");
-    if (dialog === null || dialog === undefined) return;
-    // While the delete is in flight the consent's controls are disabled, so
-    // focus moves to the dialog itself to keep Tab trapped inside it. Escape
-    // is ignored until the answer lands: closing would not stop a request
-    // the workspace may already be acting on.
-    this.releaseDialog?.();
-    for (const button of dialog.querySelectorAll<HTMLButtonElement>("button")) button.disabled = true;
-    dialog.setAttribute("aria-busy", "true");
-    this.dismissDialog = () => {};
-    this.releaseDialog = activateDialog(dialog, this.dismissDialog, ":dialog");
+  private conflictHtml(): string {
+    const held = this.model.conflict;
+    if (held === null) return "";
+    return `
+      <section data-assets-dialog role="dialog" aria-modal="true" aria-labelledby="assets-conflict-title" class="method-dialog">
+        <header><h1 id="assets-conflict-title">Replace file?</h1></header>
+        <div class="method-dialog-body">
+          <p>The assets folder already has a file named <strong>${escapeHtml(held.name)}</strong> (${formatFileSize(held.existing.size)}, modified ${escapeHtml(held.existing.mtime)}). Replace it with your upload?</p>
+        </div>
+        <footer>
+          <button type="button" data-assets-replace class="${PRIMARY_MD_BUTTON}"${this.model.replacingBusy ? " disabled" : ""}>Replace</button>
+          <button type="button" data-assets-cancel-conflict class="${SECONDARY_MD_BUTTON}"${this.model.replacingBusy ? " disabled" : ""}>Cancel</button>
+        </footer>
+      </section>`;
+  }
+
+  private async deleteSelection(): Promise<void> {
+    if (this.model.selectedCount === 0 || this.model.deleting) return;
     await this.model.delete();
     if (this.disposed) return;
-    this.closeDialog(false);
     this.openOutcome();
   }
 
@@ -327,41 +379,6 @@ export class AssetsPanel {
   private phoneClose(): string {
     return `<button type="button" data-assets-dialog-close data-dialog-close aria-label="Close" data-hint="${hints.CLOSE_THIS_DIALOG}"
       class="assets-sheet-close grid h-11 w-11 flex-none place-items-center rounded-control-sm text-text-secondary transition-colors hover:bg-wash-hover">${lucideIcon("x", 16)}</button>`;
-  }
-
-  private confirmHtml(): string {
-    const picked = this.model.selectedEntries();
-    const n = picked.length;
-    const rows = picked.map((entry) => `
-      <div data-assets-target="${escapeHtml(entry.path)}" class="assets-chip-row flex items-start gap-2.5 border-b border-border px-[11px] py-[7px]">
-        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="truncate ${MONO_BODY_SM} text-text-primary">${escapeHtml(entry.path)}</span>
-        </span>
-        <span class="flex-none pt-0.5 text-caption leading-[1.55] text-text-tertiary">${formatFileSize(entry.size)}</span>
-      </div>`).join("");
-    return `
-        <div data-assets-dialog="confirm" role="alertdialog" aria-modal="true" aria-labelledby="assets-del-title" aria-describedby="assets-del-desc" class="dialog">
-          <header class="dialog-head">
-            <span aria-hidden="true" class="mt-[3px] flex-none text-error-on-tint">${lucideIcon("triangle-alert", 17)}</span>
-            <div class="min-w-0 flex-1">
-              <h2 id="assets-del-title" class="dialog-title dialog-title-prompt">${deleteTitle(n)}</h2>
-              <p id="assets-del-desc" class="dialog-desc">They're removed from disk on the workspace. This can't be undone. A file that changes before Deck reaches it is skipped, not deleted.</p>
-            </div>
-            ${this.phoneClose()}
-          </header>
-          <div class="dialog-body">
-            <div data-assets-chip class="assets-chip flex flex-col rounded-control border border-border bg-surface-sunken">
-              ${rows}
-              <div data-assets-totals class="flex items-center px-[11px] py-2 text-caption leading-[1.55] text-text-secondary">
-                <span>${n} ${filesNoun(n)}</span><span class="ml-auto font-medium">${formatFileSize(totalSize(picked))}</span>
-              </div>
-            </div>
-          </div>
-          <footer class="dialog-foot">
-            <button type="button" data-assets-cancel data-hint="${hints.CANCEL_DELETING_ASSETS}" class="${SECONDARY_MD_BUTTON}">Cancel</button>
-            <button type="button" data-assets-confirm data-hint="${hints.CONFIRM_DELETING_ASSETS}" class="${DANGER_MD_BUTTON}">${deleteAction(n)}</button>
-          </footer>
-        </div>`;
   }
 
   private outcomeHtml(): string {
@@ -410,7 +427,7 @@ function focusKey(element: HTMLElement): string | null {
     const path = element.dataset[key];
     if (path !== undefined) return `[${hook}="${CSS.escape(path)}"]`;
   }
-  for (const hook of ["data-assets-rescan", "data-assets-close", "data-assets-clear", "data-assets-delete"]) {
+  for (const hook of ["data-assets-rescan", "data-assets-close", "data-assets-select-all", "data-assets-clear", "data-assets-delete"]) {
     if (element.hasAttribute(hook)) return `[${hook}]`;
   }
   return null;

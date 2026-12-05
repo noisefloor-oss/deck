@@ -76,6 +76,12 @@ export interface FilesPanelShellCallbacks {
   onExpandedChange?: () => void;
 }
 
+interface LoadedImage {
+  src: string;
+  el: HTMLImageElement;
+  blob: Blob | null;
+}
+
 export class FilesPanel {
   private container: HTMLElement;
   private model: FilesPanelModel;
@@ -90,10 +96,13 @@ export class FilesPanel {
   // preference for this panel session, not a fact about any file, so it
   // lives here and outlasts switching files.
   private zoom: "fit" | "actual" = "fit";
-  // image is the <img> that loads the current view's source. It outlives
-  // renders: the pane is rebuilt from markup on every render, and a fresh
-  // element would fetch the image again each time.
-  private image: { src: string; el: HTMLImageElement } | null = null;
+  private copyStatus: "idle" | "copying" | "copied" | "failed" | "unsupported" = "idle";
+  private copyPath: string | null = null;
+  private copyOperation = 0;
+  private copyResetTimer: number | null = null;
+  // The image element and its fetched bytes outlive renders. Copying uses
+  // those exact decoded bytes, never a second response for the same file.
+  private image: LoadedImage | null = null;
   private lastDir = "";
   // conflictWasOpen is whether the previous render showed an upload
   // conflict ask, so closing one can hand focus to what the answer
@@ -183,13 +192,16 @@ export class FilesPanel {
 
   close(): void {
     if (this.disposed) return;
+    this.resetCopy();
+    this.releaseImage();
     this.model.reset();
     this.zoom = "fit";
-    this.image = null;
     this.render();
   }
 
   dispose(): void {
+    this.resetCopy();
+    this.releaseImage();
     this.model.reset();
     this.disposed = true;
     this.conflictMedia?.removeEventListener("change", this.syncConflictActionOrder);
@@ -204,6 +216,7 @@ export class FilesPanel {
   render(): void {
     if (this.disposed) return;
     const m = this.model;
+    if (this.copyPath !== null && this.copyPath !== (m.selected?.path ?? null)) this.resetCopy();
     this.captureScroll();
     const focusKey = this.activeFocusKey();
     if (focusKey !== null) this.lastFocusKey = focusKey;
@@ -542,6 +555,100 @@ export class FilesPanel {
     return `${this.viewerHeaderHtml(entry)}${this.viewerBodyHtml(entry)}${this.viewerFooterHtml(entry)}`;
   }
 
+  private copyHtml(): string {
+    const view = this.model.view;
+    if (view === null || (view.kind !== "text" && view.kind !== "diff" && view.kind !== "image")) return "";
+    if (view.kind === "image" && view.image.state !== "shown") return "";
+    const image = view.kind === "image";
+    const supported = view.kind === "image" && view.image.state === "shown"
+      ? this.copyableImage(view.image.src) !== null
+      : this.canCopyText();
+    const status = this.copyPath === this.model.selected?.path ? this.copyStatus : "idle";
+    const unavailable = status === "unsupported" || !supported;
+    const label = status === "copied" ? "Copied"
+      : status === "failed" ? "Copy failed"
+      : status === "copying" ? "Copying"
+      : unavailable ? `Copy ${image ? "image" : "text"} unavailable`
+      : image ? "Copy image" : "Copy text";
+    const hint = status === "copied" ? hints.COPIED
+      : status === "failed" ? hints.COPY_FAILED
+      : status === "copying" ? hints.COPYING
+      : unavailable ? (image ? hints.COPY_IMAGE_UNAVAILABLE : hints.COPY_TEXT_UNAVAILABLE)
+      : image ? hints.COPY_IMAGE : hints.COPY_ALL_TEXT;
+    return `<button type="button" data-files-copy data-focus-key="copy" aria-label="${label}" data-hint="${hint}"
+      class="${ICON_BUTTON} disabled:opacity-45 aria-disabled:opacity-45" ${unavailable ? "disabled" : ""} ${status === "copying" ? 'aria-disabled="true"' : ""}>${lucideIcon(status === "copied" ? "check" : "clipboard", 14)}</button>`;
+  }
+
+  private canCopyText(): boolean {
+    return typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function";
+  }
+
+  private canCopyImages(type: string): boolean {
+    return type !== "" && typeof ClipboardItem !== "undefined" &&
+      typeof ClipboardItem.supports === "function" && ClipboardItem.supports(type) &&
+      typeof navigator !== "undefined" && typeof navigator.clipboard?.write === "function";
+  }
+
+  private copyableImage(src: string): { blob: Blob; type: string } | null {
+    const image = this.image;
+    if (image?.src !== src || image.blob === null || !this.canCopyImages(image.blob.type)) return null;
+    return { blob: image.blob, type: image.blob.type };
+  }
+
+  private resetCopy(): void {
+    this.copyOperation += 1;
+    this.copyPath = null;
+    this.copyStatus = "idle";
+    if (this.copyResetTimer !== null) clearTimeout(this.copyResetTimer);
+    this.copyResetTimer = null;
+  }
+
+  private copyIsCurrent(operation: number, path: string): boolean {
+    return !this.disposed && this.copyOperation === operation && this.copyPath === path &&
+      this.model.selected?.path === path;
+  }
+
+  private async copy(): Promise<void> {
+    const view = this.model.view;
+    const path = this.model.selected?.path;
+    if (view === null || path === undefined || (this.copyPath === path && this.copyStatus === "copying")) return;
+    const image = view.kind === "image" && view.image.state === "shown"
+      ? this.copyableImage(view.image.src)
+      : null;
+    if ((view.kind === "text" || view.kind === "diff") ? !this.canCopyText() : image === null) return;
+
+    this.resetCopy();
+    const operation = this.copyOperation;
+    this.copyPath = path;
+    this.copyStatus = "copying";
+    this.render();
+    try {
+      if (view.kind === "text" || view.kind === "diff") {
+        await navigator.clipboard.writeText(view.content);
+      } else if (image !== null) {
+        // No await precedes the write: WebKit discards a user gesture across
+        // an image fetch, so the click must retain the already decoded blob.
+        await navigator.clipboard.write([new ClipboardItem({ [image.type]: image.blob })]);
+      }
+    } catch (error) {
+      if (!this.copyIsCurrent(operation, path)) return;
+      this.copyStatus = image !== null && error instanceof DOMException && error.name === "NotAllowedError"
+        ? "unsupported"
+        : "failed";
+      this.render();
+      return;
+    }
+    if (!this.copyIsCurrent(operation, path)) return;
+    this.copyStatus = "copied";
+    this.render();
+    this.copyResetTimer = window.setTimeout(() => {
+      if (!this.copyIsCurrent(operation, path)) return;
+      this.copyResetTimer = null;
+      this.copyStatus = "idle";
+      this.render();
+    }, 1500);
+  }
+
   private viewerHeaderHtml(entry: FileEntry): string {
     const m = this.model;
     const expandLabel = m.expanded ? "Collapse" : "Expand";
@@ -562,7 +669,7 @@ export class FilesPanel {
         <span data-files-viewer-name data-hint="${hints.viewerFileName(escapeHtml(entry.name))}" class="min-w-0 shrink truncate text-body-sm font-medium text-text-primary">${escapeHtml(entry.name)}</span>
         <span data-files-viewer-meta class="min-w-0 shrink-[999] truncate text-caption text-text-tertiary max-md:hidden">${escapeHtml(rowMeta(entry, m.sort.field, Date.now()))}</span>
         <span class="ml-auto"></span>
-        <span data-files-viewer-actions class="flex flex-none items-center gap-2.5">${download}${expand}</span>
+        <span data-files-viewer-actions class="flex flex-none items-center gap-2.5">${this.copyHtml()}${download}${expand}</span>
       </div>
     `;
   }
@@ -720,40 +827,63 @@ export class FilesPanel {
     </span>`;
   }
 
-  // mountImage puts the view's <img> into the pane. The element is kept
-  // across renders for as long as the source is the same, so a render
-  // never refetches; a new source (another file, or the same file at a
-  // new mtime) gets a new element, and only its decode may report.
+  // mountImage fetches each source once and decodes the retained blob in an
+  // <img>. A render only reattaches that element; a new source replaces it,
+  // and only the current source's decode may report.
   private mountImage(): void {
     const view = this.model.view;
     const image = view?.kind === "image" ? view.image : null;
     if (image === null || (image.state !== "loading" && image.state !== "shown") || typeof document === "undefined") {
-      this.image = null;
+      this.releaseImage();
       return;
     }
-    if (this.image?.src !== image.src) this.image = { src: image.src, el: this.loadImage(image.src) };
+    if (this.image?.src !== image.src) {
+      this.releaseImage();
+      this.image = this.loadImage(image.src);
+      void this.fetchImage(this.image);
+    }
     const frame = this.container.querySelector<HTMLElement>("[data-files-image-frame]");
     if (frame !== null) frame.append(this.image.el);
   }
 
-  private loadImage(src: string): HTMLImageElement {
+  private releaseImage(): void {
+    this.image = null;
+  }
+
+  private loadImage(src: string): LoadedImage {
     const el = document.createElement("img");
+    const image: LoadedImage = { src, el, blob: null };
     el.alt = "";
     el.draggable = false;
     el.dataset.filesImage = "";
     el.className = "block h-full w-full";
     el.addEventListener("load", () => {
-      if (this.disposed || this.image?.el !== el) return;
+      if (this.disposed || this.image !== image) return;
       if (this.model.imageDecoded(src, el.naturalWidth, el.naturalHeight, hasAlpha(el))) this.render();
     });
-    el.addEventListener("error", () => {
-      if (this.disposed || this.image?.el !== el) return;
-      void this.model.imageFailed(src).then((changed) => {
-        if (changed && !this.disposed) this.render();
-      });
+    el.addEventListener("error", () => this.imageFailed(image));
+    return image;
+  }
+
+  private async fetchImage(image: LoadedImage): Promise<void> {
+    try {
+      const response = await fetch(image.src, { cache: "no-store" });
+      if (!response.ok) throw new Error("image read failed");
+      const blob = await response.blob();
+      const dataUrl = await imageDataUrl(blob);
+      if (this.disposed || this.image !== image) return;
+      image.blob = blob;
+      image.el.src = dataUrl;
+    } catch {
+      this.imageFailed(image);
+    }
+  }
+
+  private imageFailed(image: LoadedImage): void {
+    if (this.disposed || this.image !== image) return;
+    void this.model.imageFailed(image.src).then((changed) => {
+      if (changed && !this.disposed) this.render();
     });
-    el.src = src;
-    return el;
   }
 
   // wrapDot is the toggle's 6px state mark: accent when wrapping is on,
@@ -938,6 +1068,10 @@ export class FilesPanel {
       this.pendingFocusKey = `row:${selectedPath}`;
       this.model.closeViewer();
       this.render();
+    });
+    q<HTMLElement>("[data-files-copy]")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void this.copy();
     });
     q<HTMLElement>("[data-files-expand]")?.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1525,6 +1659,20 @@ export class FilesPanel {
     candidate.focus({ preventScroll: true });
     return document.activeElement === candidate;
   }
+}
+
+// Production's img-src allows data: but not blob:. The preview uses that
+// permitted representation; clipboard writes keep the original Blob.
+function imageDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("image encoding failed"));
+    });
+    reader.addEventListener("error", () => reject(reader.error ?? new Error("image encoding failed")));
+    reader.readAsDataURL(blob);
+  });
 }
 
 // hasAlpha reports whether a decoded image has any pixel that is not fully

@@ -14,10 +14,11 @@ import (
 
 func TestAddTaskEngineArgvKeepsHostileValuesInSingleArguments(t *testing.T) {
 	input := AddTaskInput{
-		Title:       `$(touch nope); "quoted"`,
-		Description: "line one\nline two",
-		Details:     `--file=/tmp/escape`,
-		Priority:    "high",
+		Title:        `$(touch nope); "quoted"`,
+		Description:  "line one\nline two",
+		Details:      `--file=/tmp/escape`,
+		Priority:     "high",
+		Dependencies: []string{"7", "9.2"},
 	}
 	got := addTaskEngineArgv(input)
 	want := []string{
@@ -25,7 +26,8 @@ func TestAddTaskEngineArgvKeepsHostileValuesInSingleArguments(t *testing.T) {
 		"-title", input.Title,
 		"-description", input.Description,
 		"-details", input.Details,
-		"-priority", "high", "-json",
+		"-priority", "high",
+		"-dependencies", "7,9.2", "-json",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("argv length = %d, want %d: %#v", len(got), len(want), got)
@@ -57,6 +59,68 @@ printf '{"id":"99"}\n'
 	}
 	// The engine owns the write; no worktree file becomes task state.
 	assertFileMissing(t, filepath.Join(e.project.CanonicalPath, ".tasks", "tasks"))
+}
+
+func TestAddTaskSetsInitialLane(t *testing.T) {
+	stub := writeStub(t, `
+if [ "$1" = tasks ] && [ "$2" = add ]; then
+  printf '{"id":"99"}\n'
+  exit 0
+fi
+if [ "$1" = tasks ] && [ "$2" = show ] && [ "$3" = --json ] && [ "$4" = 99 ]; then
+  printf '{"id":"99","title":"A task","status":"pending","revision":1}\n'
+  exit 0
+fi
+if [ "$1" = tasks ] && [ "$2" = set-status ] && [ "$3" = --revision ] && [ "$4" = 1 ] && [ "$5" = 99 ] && [ "$6" = in-progress ]; then
+  printf '{"id":"99","status":"in-progress","revision":2}\n'
+  exit 0
+fi
+exit 29
+`)
+	e := newJobEnv(t, stub)
+	h := NewHandler(e.projects, stub, zerolog.Nop())
+	result, err := h.addTask(context.Background(), e.project.ID, AddTaskInput{
+		Title: "A task", Description: "A description", Details: "Details", Priority: "medium", Status: "in-progress",
+	})
+	if err != nil {
+		t.Fatalf("addTask: %v", err)
+	}
+	if result.ID != "99" {
+		t.Fatalf("id = %q, want 99", result.ID)
+	}
+}
+
+func TestAddTaskReportsCreatedTaskWhenLaneChangeFails(t *testing.T) {
+	stub := writeStub(t, `
+if [ "$1" = tasks ] && [ "$2" = add ]; then
+  printf '{"id":"99"}\n'
+  exit 0
+fi
+if [ "$1" = tasks ] && [ "$2" = show ]; then
+  printf '{"id":"99","title":"A task","status":"pending","revision":1}\n'
+  exit 0
+fi
+exit 17
+`)
+	e := newJobEnv(t, stub)
+	h := NewHandler(e.projects, stub, zerolog.Nop())
+	_, err := h.addTask(context.Background(), e.project.ID, AddTaskInput{
+		Title: "A task", Description: "A description", Details: "Details", Priority: "medium", Status: "done",
+	})
+	var statusErr *addTaskStatusError
+	if !errors.As(err, &statusErr) || statusErr.id != "99" {
+		t.Fatalf("addTask = %v, want created-task status error for 99", err)
+	}
+	mux := http.NewServeMux()
+	h.Mount(mux.Handle, func(next http.Handler) http.Handler { return next })
+	req := httptest.NewRequest(http.MethodPost,
+		"/api/projects/"+e.project.ID+"/taskmaster/tasks",
+		strings.NewReader(`{"title":"A task","description":"","details":"","priority":"medium","status":"done"}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "99 was created") {
+		t.Fatalf("status failure: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestAddTaskRefusesAnUninitializedStore(t *testing.T) {
@@ -99,5 +163,20 @@ func TestValidateAddTaskRequiresKnownPriority(t *testing.T) {
 	_, err := validateAddTask(AddTaskInput{Title: "Valid", Priority: "urgent"})
 	if !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("err = %v, want ErrInvalidTask", err)
+	}
+}
+
+func TestValidateAddTaskRejectsInvalidLaneAndDependencies(t *testing.T) {
+	for name, input := range map[string]AddTaskInput{
+		"lane":            {Title: "Valid", Priority: "medium", Status: "blocked"},
+		"dependency":      {Title: "Valid", Priority: "medium", Dependencies: []string{"7", " "}},
+		"comma in id":     {Title: "Valid", Priority: "medium", Dependencies: []string{"1,2"}},
+		"empty CSV items": {Title: "Valid", Priority: "medium", Dependencies: []string{","}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := validateAddTask(input); !errors.Is(err, ErrInvalidTask) {
+				t.Fatalf("err = %v, want ErrInvalidTask", err)
+			}
+		})
 	}
 }

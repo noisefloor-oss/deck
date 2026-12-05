@@ -89,6 +89,29 @@ async function geometry(page, label, narrow, framed = false) {
   }
 }
 
+async function safeAreaGeometry(page, label) {
+  const workspace = page.locator("[data-workspace]");
+  await workspace.evaluate(element => element.style.setProperty("--workspace-safe-area-top", "47px"));
+  await settled(page);
+  const metrics = await page.locator("[data-workspace-titlebar]").evaluate(header => {
+    const style = getComputedStyle(header);
+    const title = header.querySelector("[data-titlebar-title]").getBoundingClientRect();
+    const settings = header.querySelector('[aria-label="Settings"]').getBoundingClientRect();
+    return {
+      height: parseFloat(style.height),
+      paddingTop: parseFloat(style.paddingTop),
+      backdropFilter: style.backdropFilter,
+      titleCenter: title.y + title.height / 2,
+      settingsCenter: settings.y + settings.height / 2,
+    };
+  });
+  assert.ok(Math.abs(metrics.paddingTop - 58.65) <= 0.01, `${label}: safe-area padding clears the 47px blur line`);
+  assert.ok(Math.abs(metrics.height - 112.65) <= 0.01, `${label}: the 54px row sits below the safe-area padding`);
+  assert.equal(metrics.backdropFilter, "none", `${label}: mobile chrome is opaque, not blurred`);
+  assert.ok(Math.abs(metrics.titleCenter - metrics.settingsCenter) <= 1, `${label}: title and actions share one vertical center`);
+  await workspace.evaluate(element => element.style.removeProperty("--workspace-safe-area-top"));
+}
+
 async function openPanels(page) {
   await button(page, "Panels").click();
   await menu(page).waitFor();
@@ -275,6 +298,7 @@ async function live(browser) {
       }
     }
     await page.setViewportSize({ width: 375, height: 850 });
+    await safeAreaGeometry(page, "live safe area");
     await openPanels(page);
     await menu(page).getByRole("menuitem", { name: "Tasks", exact: true }).focus();
     const beforePoll = detailReads;
@@ -374,6 +398,7 @@ async function preview(browser) {
     await page.locator("html[data-preview-state]").waitFor();
     await page.locator("[data-titlebar-title]").evaluate((el, name) => { el.textContent = name; }, longName);
     await geometry(page, "framed preview", true, true);
+    await safeAreaGeometry(page, "framed safe area");
     await keyboardMenu(page);
     await capture(page, "preview-framed");
     await page.setViewportSize({ width: 375, height: 850 });

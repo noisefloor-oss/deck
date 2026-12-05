@@ -1788,6 +1788,9 @@ export class LiveWorkspace {
                 : "connection interrupted",
         };
         this.renderAttachmentState();
+        // Ordinary closes already in front need no focus event to reclaim;
+        // terminal write outcomes keep their reason on screen instead.
+        if (outcome === null) this.maybeReclaim();
       },
     }, {
       controllerID,
@@ -2266,6 +2269,12 @@ export class LiveWorkspace {
     });
     this.taskmaster = new TaskmasterPanel(region(this.root, "tasks-body"), this.taskmasterModel, {
       onClose: () => this.panels.close(),
+      onOpenPrd: (path) => {
+        const filesModel = this.filesModel;
+        if (filesModel === null) return;
+        this.panels.set("files");
+        void filesModel.openFile(path).then(() => this.files?.render());
+      },
     });
     this.taskmasterProject = projectID;
     void this.taskmaster.refresh().then(() => {

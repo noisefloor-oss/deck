@@ -688,14 +688,15 @@ async function runWidth(browser, origin, width) {
     await restoreLiveFrame(page);
     await expectEscapeRestore(page, await visibleDialog(page).then((d) => d.getAttribute("aria-label")), "[data-tm-task]");
 
-    const addPrd = page.locator('[data-tm-add-prd="header"]');
+    const addPrd = page.locator('[data-tm-board-options]');
     await addPrd.click();
+    await page.locator('[data-tm-options-add-prd]').click();
     await assertDialog(page, `${width}px add PRD`);
     await page.locator('[role="dialog"][aria-label="Add PRD"] button').first().focus();
     await setLiveFrameHeight(page, 360);
     await assertDialog(page, `${width}px add PRD in a 360px live frame`);
     await restoreLiveFrame(page);
-    await expectEscapeRestore(page, "Add PRD", '[data-tm-add-prd="header"]');
+    await expectEscapeRestore(page, "Add PRD", '[data-tm-board-options]');
 
     assert.deepEqual(errors, [], `${width}px page errors`);
     console.log(`mobile dialogs: ${width}px PASS`);
@@ -716,9 +717,15 @@ async function runAddPrdReturnTargets(browser, origin) {
     await page.getByRole("button", { name: "Panels", exact: true }).click();
     await page.getByRole("menuitem", { name: "Tasks", exact: true }).click();
     await page.locator('[data-region="tasks"][data-open="true"]').waitFor();
-    for (const source of ["onboarding", "header"]) {
-      const selector = `[data-tm-add-prd="${source}"]`;
+    for (const source of ["onboarding", "options"]) {
+      if (source === "options") {
+        await load(page, origin);
+        await page.getByRole("button", { name: "Panels", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Tasks", exact: true }).click();
+      }
+      const selector = source === "options" ? '[data-tm-board-options]' : `[data-tm-add-prd="${source}"]`;
       await page.locator(selector).click();
+      if (source === "options") await page.locator('[data-tm-options-add-prd]').click();
       await assertDialog(page, `Add PRD from ${source}`);
       await expectEscapeRestore(page, "Add PRD", selector);
     }

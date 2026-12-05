@@ -27,6 +27,9 @@ const { eventually, settled } = await import("./eventually.mjs");
 
 const WEB = resolve(import.meta.dirname, "..");
 const DIST = join(WEB, "dist");
+const staticServerSource = await readFile(join(WEB, "../internal/server/static.go"), "utf8");
+const PRODUCTION_CSP = staticServerSource.match(/const staticCSP = "([^"]+)"/)?.[1];
+if (PRODUCTION_CSP === undefined) throw new Error("internal/server/static.go does not declare staticCSP");
 const MIME = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -131,7 +134,10 @@ const server = createServer(async (req, res) => {
     res.end("not found");
     return;
   }
-  res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream" });
+  res.writeHead(200, {
+    "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
+    "Content-Security-Policy": PRODUCTION_CSP,
+  });
   res.end(await readFile(file));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -1975,13 +1981,20 @@ try {
   await panel.getByRole("button", { name: "mobile-scroll.txt" }).and(page.locator("[data-files-row]")).waitFor();
 
   await page.evaluate(() => {
-    document.querySelector("[data-workspace]")?.style.setProperty("--workspace-safe-area-top", "24px");
+    document.querySelector("[data-workspace]")?.style.setProperty("--workspace-safe-area-top", "47px");
   });
   await page.waitForTimeout(50);
   assert.ok(
-    (await box(page.getByRole("button", { name: "Panels", exact: true }))).y >= 24,
-    "the mobile titlebar keeps the Panels trigger below the top safe area",
+    (await box(page.getByRole("button", { name: "Panels", exact: true }))).y >= 58.65,
+    "the mobile titlebar keeps the Panels trigger below the blur line",
   );
+  const mobileFilesChrome = await panelHeader.evaluate((header) => {
+    const style = getComputedStyle(header);
+    return { height: parseFloat(style.height), paddingTop: parseFloat(style.paddingTop), backdropFilter: style.backdropFilter };
+  });
+  near(mobileFilesChrome.paddingTop, 58.65, "Files clears the 47px blur line");
+  near(mobileFilesChrome.height, 112.65, "Files matches the Main and Tasks header boundary");
+  assert.equal(mobileFilesChrome.backdropFilter, "none", "Files mobile chrome is opaque");
   await page.evaluate(() => {
     document.querySelector("[data-workspace]")?.style.removeProperty("--workspace-safe-area-top");
   });
@@ -2054,6 +2067,14 @@ try {
   // The list first: browsing keeps the list chrome.
   await phone.goto(`${origin}/preview.html?panel=files&files-depth=2&files-select=provider.go`, { waitUntil: "networkidle" });
   await phone.waitForSelector('[data-files-row][aria-current="true"]');
+  await phone.locator("[data-workspace]").evaluate((workspace) => workspace.style.setProperty("--workspace-safe-area-top", "47px"));
+  const framedFilesChrome = await phone.locator("[data-files-header]").evaluate((header) => {
+    const style = getComputedStyle(header);
+    return { height: parseFloat(style.height), paddingTop: parseFloat(style.paddingTop), backdropFilter: style.backdropFilter };
+  });
+  near(framedFilesChrome.paddingTop, 58.65, "the framed Files header clears the blur line");
+  near(framedFilesChrome.height, 112.65, "the framed Files header matches the Main and Tasks boundary");
+  assert.equal(framedFilesChrome.backdropFilter, "none", "the framed Files header is opaque");
   const listSeen = await phone.evaluate(() => ({
     viewing: document.querySelector('[data-region="files"]')?.dataset.viewing ?? null,
     header: (() => { const el = document.querySelector("[data-files-header]"); return el === null ? "absent" : getComputedStyle(el).display; })(),
@@ -2122,6 +2143,195 @@ try {
   assert.notEqual(wide.header, "none", "the desktop lost the list chrome");
   await phone.close();
   console.log("files-panel probe: the phone viewer holds its screen contract");
+}
+
+// Clipboard actions preserve the loaded text and displayed image bytes, and
+// unavailable formats stay explicitly unavailable instead of becoming base64.
+{
+  const clipboardPage = await context.newPage();
+  await clipboardPage.addInitScript(() => {
+    const copies = [];
+    const pending = [];
+    let copyClickActive = false;
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-files-copy]");
+      if (button === null) return;
+      copyClickActive = true;
+      button.addEventListener("click", () => { copyClickActive = false; }, { once: true });
+    }, true);
+    Object.defineProperty(window, "__clipboardCopies", { value: copies, configurable: true });
+    Object.defineProperty(window, "__clipboardPending", { value: pending, configurable: true });
+    window.__clipboardDefer = false;
+    class Item {
+      constructor(items) { this.items = items; }
+      static supports(type) { return type === "image/png"; }
+    }
+    Object.defineProperty(window, "ClipboardItem", { configurable: true, value: Item });
+    const record = (entry) => {
+      copies.push({ ...entry, duringClick: copyClickActive });
+      if (!window.__clipboardDefer) return Promise.resolve();
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text) => record({ kind: "text", text }),
+        write: (items) => record({ kind: "image", items }),
+      },
+    });
+  });
+  await clipboardPage.goto(`${origin}/preview.html?viewer=text`, { waitUntil: "networkidle" });
+  await clipboardPage.locator("[data-files-copy]").waitFor();
+  const viewerText = await clipboardPage.locator("[data-files-text]").textContent();
+  await clipboardPage.locator("[data-files-copy]").click();
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 1);
+  const textCopies = await clipboardPage.evaluate(() => window.__clipboardCopies);
+  assert.equal(textCopies[0].kind, "text");
+  assert.equal(textCopies[0].text, viewerText, "copy text preserves the complete loaded file");
+  assert.equal(textCopies[0].duringClick, true, "text write starts inside the click gesture");
+
+  await clipboardPage.evaluate(() => {
+    window.__clipboardCopies.length = 0;
+    window.__clipboardDefer = true;
+  });
+  await clipboardPage.locator("[data-files-copy]").click();
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 1);
+  await clipboardPage.locator('[data-files-row="docs"]').click();
+  await clipboardPage.locator('[data-files-row="docs/architecture.md"]').click();
+  await clipboardPage.locator('[data-files-viewer-scroll][data-files-path="docs/architecture.md"]').waitFor();
+  await clipboardPage.evaluate(() => window.__clipboardPending.shift().resolve());
+  await clipboardPage.locator('[data-files-copy][aria-label="Copy text"]').waitFor();
+
+  const copy = clipboardPage.locator("[data-files-copy]");
+  const copyHasFocus = () => copy.evaluate((button) => button === document.activeElement);
+  await copy.focus();
+  await clipboardPage.keyboard.press("Enter");
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 2);
+  assert.equal(await copy.getAttribute("aria-disabled"), "true", "the pending copy is announced as unavailable");
+  assert.equal(await copyHasFocus(), true, "Copy stays focused while the clipboard write is pending");
+  await clipboardPage.keyboard.press("Enter");
+  assert.equal(await clipboardPage.evaluate(() => window.__clipboardCopies.length), 2,
+    "Enter while Copy is pending does not start a second write");
+  await clipboardPage.evaluate(() => window.__clipboardPending.shift().reject(new Error("denied")));
+  await clipboardPage.locator('[data-files-copy][aria-label="Copy failed"]').waitFor();
+  assert.equal(await copyHasFocus(), true, "a failed copy leaves focus on Copy for retry");
+
+  await clipboardPage.keyboard.press("Enter");
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 3);
+  await clipboardPage.evaluate(() => window.__clipboardPending.shift().resolve());
+  await clipboardPage.locator('[data-files-copy][aria-label="Copied"]').waitFor();
+  assert.equal(await copyHasFocus(), true, "a successful copy leaves focus on Copy");
+
+  await clipboardPage.locator("[data-files-copy]").click();
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 4);
+  await clipboardPage.waitForTimeout(1600);
+  assert.equal(await clipboardPage.locator("[data-files-copy]").getAttribute("aria-label"), "Copying",
+    "the previous success timer cannot reset a pending copy");
+  assert.equal(await clipboardPage.evaluate(() => window.__clipboardCopies.length), 4,
+    "the stale timer cannot unlock a concurrent write");
+  await clipboardPage.evaluate(() => window.__clipboardPending.shift().resolve());
+  await clipboardPage.locator('[data-files-copy][aria-label="Copied"]').waitFor();
+
+  const expectedImage = await readFile(join(WEB, "src/app/fixture-images/home.png"));
+  const replacementImage = Buffer.from(expectedImage);
+  replacementImage[replacementImage.length - 1] ^= 1;
+  let imageRequests = 0;
+  await clipboardPage.route(/\/assets\/home-(?!mobile-)[^/]*\.png(?:\?.*)?$/, async (route) => {
+    imageRequests += 1;
+    if (imageRequests === 1) await route.continue();
+    else await route.fulfill({ status: 200, contentType: "image/png", body: replacementImage });
+  });
+  await clipboardPage.evaluate(() => {
+    window.__clipboardCopies.length = 0;
+    window.__clipboardDefer = false;
+  });
+  await clipboardPage.goto(`${origin}/preview.html?viewer=image`, { waitUntil: "networkidle" });
+  await clipboardPage.waitForFunction(() => {
+    const image = document.querySelector("[data-files-image]");
+    return image?.complete === true && image.naturalWidth > 0;
+  });
+  await clipboardPage.locator('[data-files-copy][aria-label="Copy image"]').waitFor();
+  assert.match(await clipboardPage.locator("[data-files-image]").getAttribute("src"), /^data:image\/png;base64,/,
+    "the preview decodes the retained response under the production CSP");
+  await clipboardPage.locator("[data-files-copy]").click();
+  await clipboardPage.waitForFunction(() => window.__clipboardCopies.length === 1);
+  const imageCopy = await clipboardPage.evaluate(async () => {
+    const copy = window.__clipboardCopies[0];
+    const type = Object.keys(copy.items[0].items)[0];
+    const blob = await Promise.resolve(copy.items[0].items[type]);
+    return {
+      kind: copy.kind,
+      duringClick: copy.duringClick,
+      type,
+      blobType: blob.type,
+      bytes: Array.from(new Uint8Array(await blob.arrayBuffer())),
+    };
+  });
+  assert.equal(imageCopy.kind, "image");
+  assert.equal(imageCopy.duringClick, true, "image write starts inside the click gesture");
+  assert.equal(imageCopy.type, "image/png");
+  assert.equal(imageCopy.blobType, "image/png");
+  assert.deepEqual(imageCopy.bytes, Array.from(expectedImage),
+    "copy image preserves every byte of the original displayed response");
+  assert.equal(imageRequests, 1, "copying never fetches a replacement response after decode");
+
+  const unsupported = await context.newPage();
+  await unsupported.addInitScript(() => {
+    Object.defineProperty(window, "ClipboardItem", { configurable: true, value: undefined });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: async () => { throw new Error("must not be called"); } },
+    });
+  });
+  await unsupported.goto(`${origin}/preview.html?viewer=image`, { waitUntil: "networkidle" });
+  const unsupportedCopy = unsupported.locator("[data-files-copy]");
+  await unsupportedCopy.waitFor();
+  assert.equal(await unsupportedCopy.isDisabled(), true, "unsupported image copy is disabled");
+  assert.equal(await unsupportedCopy.getAttribute("data-hint"), "Image copy unavailable in this browser");
+  assert.equal(await unsupported.locator("[data-files-download]").count() > 0, true, "download remains available");
+  await unsupported.close();
+
+  const unsupportedMime = await context.newPage();
+  await unsupportedMime.addInitScript(() => {
+    class Item { static supports() { return false; } }
+    Object.defineProperty(window, "ClipboardItem", { configurable: true, value: Item });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: async () => { throw new Error("must not be called"); } },
+    });
+  });
+  await unsupportedMime.goto(`${origin}/preview.html?viewer=image`, { waitUntil: "networkidle" });
+  const unsupportedMimeCopy = unsupportedMime.locator('[data-files-copy][aria-label="Copy image unavailable"]');
+  await unsupportedMimeCopy.waitFor();
+  assert.equal(await unsupportedMimeCopy.isDisabled(), true, "API presence does not enable an unsupported MIME");
+  assert.equal(await unsupportedMimeCopy.getAttribute("data-hint"), "Image copy unavailable in this browser");
+  await unsupportedMime.close();
+
+  const rejectedMime = await context.newPage();
+  await rejectedMime.addInitScript(() => {
+    window.__imageWriteAttempts = 0;
+    class Item { static supports() { return true; } }
+    Object.defineProperty(window, "ClipboardItem", { configurable: true, value: Item });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async () => {
+          window.__imageWriteAttempts += 1;
+          throw new DOMException("format refused", "NotAllowedError");
+        },
+      },
+    });
+  });
+  await rejectedMime.goto(`${origin}/preview.html?viewer=image`, { waitUntil: "networkidle" });
+  await rejectedMime.locator('[data-files-copy][aria-label="Copy image"]').click();
+  const rejectedCopy = rejectedMime.locator('[data-files-copy][aria-label="Copy image unavailable"]');
+  await rejectedCopy.waitFor();
+  assert.equal(await rejectedCopy.isDisabled(), true, "a rejected image format becomes stably unavailable");
+  assert.equal(await rejectedCopy.getAttribute("data-hint"), "Image copy unavailable in this browser");
+  assert.equal(await rejectedMime.evaluate(() => window.__imageWriteAttempts), 1);
+  await rejectedMime.close();
+  await clipboardPage.close();
+  console.log("files-panel probe: clipboard actions preserve exact text and displayed image bytes");
 }
 
 console.log("files-panel probe: all assertions passed");

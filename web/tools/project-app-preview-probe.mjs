@@ -250,6 +250,32 @@ try {
 
   // The real backend, through the real startup path, with the samples
   // registered as plain projects and the preview gateway configured.
+  // The backend resolves its Tasks engine through taskmaster.executable,
+  // defaulting to /usr/local/bin/noise. A runner image that lacks it must
+  // not fail the preview: build the pinned engine from the public mirror
+  // and pass its path to the fixture explicitly through the plan.
+  let planTaskmaster;
+  if (!existsSync("/usr/local/bin/noise")) {
+    const ref = readFileSync(join(repoRoot, "Makefile"), "utf8")
+      .match(/^override NOISE_TASKS_REF := ([0-9a-f]{40})$/m)?.[1];
+    if (!ref) throw new Error("Makefile does not pin NOISE_TASKS_REF");
+    const src = join(runDir, "noise-tasks-src");
+    for (const [label, result] of [
+      ["clone", spawnSync("git", ["clone", "--quiet", "https://github.com/noisefloor-oss/tasks.git", src], { encoding: "utf8" })],
+      ["checkout", spawnSync("git", ["-C", src, "checkout", "--quiet", "--detach", ref], { encoding: "utf8" })],
+    ]) {
+      if (result.status !== 0) throw new Error(`Tasks engine ${label} failed: ${result.stderr}`);
+    }
+    const engineBin = join(runDir, "noise");
+    const version = readFileSync(join(repoRoot, "Makefile"), "utf8")
+      .match(/^NOISE_TASKS_VERSION\s+\?\= (\S+)$/m)?.[1];
+    if (!version) throw new Error("Makefile does not pin NOISE_TASKS_VERSION");
+    const engineBuild = spawnSync("go", ["build", "-ldflags",
+      `-X github.com/noisefloor-oss/tasks/internal/buildinfo.Version=${version}`,
+      "-o", engineBin, "./cmd/noise"], { cwd: src, encoding: "utf8" });
+    if (engineBuild.status !== 0) throw new Error(`Tasks engine build failed: ${engineBuild.stderr}`);
+    planTaskmaster = engineBin;
+  }
   const planPath = join(runDir, "plan.json");
   writeFileSync(planPath, JSON.stringify({
     run: runDir,
@@ -258,6 +284,7 @@ try {
     loopback, loopback_port: loopbackPort,
     preview_metadata_socket: metadataSocket,
     deck_origin: DECK,
+    taskmaster_executable: planTaskmaster,
     ...(managed ? { base_domain: loopback ? "" : PREVIEW_BASE_DOMAIN, port_min: portRange[0], port_max: portRange[1] } : {}),
     samples: samples.map((s) => ({
       name: s.name, dir: join(runDir, s.name), origin: s.origin, upstream: `127.0.0.1:${s.port}`,
