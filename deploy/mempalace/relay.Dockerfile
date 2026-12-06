@@ -1,8 +1,8 @@
 # Standalone relay: native architecture, identical locked MemPalace to Deck.
 FROM cgr.dev/chainguard/wolfi-base@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS relay-build
 ARG UV_VERSION=0.13.5
-ARG MEMPALACE_VERSION=3.11.0
-ARG MEMPALACE_COMMIT=602d796c699cabba2971982cd9dccbbf46abfe79
+ARG MEMPALACE_VERSION=3.12.0
+ARG MEMPALACE_COMMIT=4df7b830ff1398332d4118884520a24f1aab9cc1
 COPY deploy/mempalace/security-uv.lock /tmp/security-uv.lock
 COPY deploy/mempalace/sqlite-only.patch /tmp/sqlite-only.patch
 COPY deploy/mempalace/migrate-to-sqlite.py /tmp/migrate-to-sqlite.py

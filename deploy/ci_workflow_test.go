@@ -419,7 +419,7 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 		"SLIM_TEST_IMAGE: deck:slim-ci-",
 		"GO_TEST_IMAGE: deck:go-ci-",
 		"--file compose.go-mempalace.yaml build app",
-		"test \"$(mempalace --version)\" = \"MemPalace 3.11.0\"",
+		"test \"$(mempalace --version)\" = \"MemPalace 3.12.0\"",
 		"test \"$(go env GOTOOLCHAIN)\" = local",
 		"--file compose.yaml --file compose.slim.yaml build app",
 		"slim image unexpectedly contains ${excluded}",

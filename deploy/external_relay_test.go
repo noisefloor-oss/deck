@@ -107,7 +107,7 @@ func TestExternalRelayAuthenticatedReadiness(t *testing.T) {
 				w.Header().Set("Location", "/sink")
 			}
 			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"result":{"serverInfo":{"version":"3.11.0"}}}`))
+			_, _ = w.Write([]byte(`{"result":{"serverInfo":{"version":"3.12.0"}}}`))
 		}))
 		cmd := exec.Command("python3", "-c", probe)
 		cmd.Env = append(os.Environ(), "A2A_MCP_URL="+server.URL, "A2A_MCP_TOKEN=synthetic")

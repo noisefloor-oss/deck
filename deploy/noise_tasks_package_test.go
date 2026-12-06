@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	pinnedTasksRef     = "8819ac2c08e00c7f3757882b82e9f5d0ca83a8ff"
-	pinnedTasksVersion = "2.11.1"
+	pinnedTasksRef     = "3a391c3329ff108dab8d3f3e1382015f68b3c54f"
+	pinnedTasksVersion = "2.11.2"
 )
 
 func TestRepositoryCarriesNoTaskStateProjection(t *testing.T) {
@@ -87,7 +87,7 @@ func TestDockerfilePackagesCanonicalTaskCommands(t *testing.T) {
 		"COPY --from=noise-tasks-build --chmod=0555 /out/usr/local/lib/noise/payload/noise-tasks /usr/local/libexec/noise/noise-tasks",
 		"noise tasks version",
 		"noise tasks context --json",
-		`c.schemaVersion!==5 || c.storeOwnerBoundary!=="" || c.storeSchemaVersion!==0 || c.engineSchemaVersion!==6`,
+		`c.schemaVersion!==5 || c.storeOwnerBoundary!=="" || c.storeSchemaVersion!==0 || c.engineSchemaVersion!==7`,
 		"install -d -m 0700 /out",
 		`c.storePath!=="/.tasks/tasks.sqlite"`,
 		`c.preferencesPath!==".tasks/preferences.json"`,
@@ -190,7 +190,7 @@ func TestDevelopmentTaskPackageTracksReleasedModule(t *testing.T) {
 
 func TestPublicImageChecksCurrentTaskEngineSchema(t *testing.T) {
 	body := string(readWorkflow(t, "public-image.yaml"))
-	if !strings.Contains(body, "context.schemaVersion !== 5 || context.engineSchemaVersion !== 6") {
-		t.Fatal("public image smoke must check context schema 5 and Tasks engine schema 6")
+	if !strings.Contains(body, "context.schemaVersion !== 5 || context.engineSchemaVersion !== 7") {
+		t.Fatal("public image smoke must check context schema 5 and Tasks engine schema 7")
 	}
 }

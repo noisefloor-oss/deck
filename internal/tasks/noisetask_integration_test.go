@@ -34,7 +34,7 @@ type taskBinaries struct {
 	shim       string
 }
 
-const tasksIntegrationVersion = "2.11.1"
+const tasksIntegrationVersion = "2.11.2"
 
 // buildTaskBinaries compiles a complete fixed-libexec installation. Go's
 // build cache makes repeat builds within a test run cheap.
@@ -438,7 +438,7 @@ func TestTaskBinaryContextIsReadOnly(t *testing.T) {
 			}
 			if got.SchemaVersion != 5 || got.Start != project || got.ProjectBoundary != project ||
 				got.StorePath != storePath || got.StoreOwnerBoundary != "" ||
-				got.StoreSchemaVersion != 0 || got.EngineSchemaVersion != 6 ||
+				got.StoreSchemaVersion != 0 || got.EngineSchemaVersion != 7 ||
 				got.DocsPath != ".tasks/docs/PRD.md" ||
 				got.PreferencesPath != ".tasks/preferences.json" ||
 				got.Initialized || got.Blocked || got.BlockedReason != "" {

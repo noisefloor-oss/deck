@@ -15,8 +15,8 @@ GOLANGCI_LINT        ?= $(TOOLS_BIN)/golangci-lint
 # explicit because the Tasks repository may be checked out under any name.
 # NOISETASK_SRC remains a migration-plan-gated compatibility input for automation.
 NOISE_TASKS_SRC          ?= $(if $(NOISETASK_SRC),$(NOISETASK_SRC),/workspace/tasks)
-override NOISE_TASKS_REF := 8819ac2c08e00c7f3757882b82e9f5d0ca83a8ff
-NOISE_TASKS_VERSION      ?= 2.11.1
+override NOISE_TASKS_REF := 3a391c3329ff108dab8d3f3e1382015f68b3c54f
+NOISE_TASKS_VERSION      ?= 2.11.2
 NOISE_TASKS_PACKAGE_ROOT ?= /srv/noisedeck/noise-tasks-root
 NOISETASK_BIN            ?= $(TOOLS_BIN)/noisetask
 # The compatibility shim and plugin are built as one installation. The

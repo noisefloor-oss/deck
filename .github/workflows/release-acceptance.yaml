@@ -437,7 +437,7 @@ jobs:
             --entrypoint sh "${MEMPALACE_TEST_IMAGE}" -eu -c '
               test "$(stat -c %u:%g /home/agent/.cache)" = 1000:1000
               test -w /home/agent/.cache
-              test "$(mempalace --version)" = "MemPalace 3.11.0"
+              test "$(mempalace --version)" = "MemPalace 3.12.0"
               /opt/mempalace/venv/bin/python -c "import importlib.util; assert importlib.util.find_spec(\"chromadb\") is None"
               command -v node
               command -v jq
@@ -493,7 +493,7 @@ jobs:
               --file compose.go.yaml \
               --file compose.go-mempalace.yaml build app
           docker run --rm --user 1000:1000 --entrypoint sh "${GO_TEST_IMAGE}" -eu -c '
-            test "$(mempalace --version)" = "MemPalace 3.11.0"
+            test "$(mempalace --version)" = "MemPalace 3.12.0"
             command -v jq
             test "$(command -v go)" = /usr/local/go/bin/go
             test "$(/bin/bash -lc "command -v go")" = /usr/local/go/bin/go

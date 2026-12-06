@@ -34,6 +34,10 @@ Where `<command>` is one of: `help`, `init`, `mine`, `search`, `status`.
 
 Run the appropriate instructions command, then follow the returned instructions step by step.
 
+## Auditing and upgrading an existing palace
+
+For an organization or quality check, use `mempalace audit --json` against the running local palace. Review the findings before changing its taxonomy or rebuilding an index. Use the existing deployment's upgrade path and test a backup copy with the same embedding model and backend before switching. On 3.12, the first mine re-reads the sources it covers once and the first hallway write migrates the derived hallway index. Run any requested large re-mine in batches when the palace is quiet.
+
 ## Recalling past work
 
 This skill covers setup, mining, and status. For questions about past
@@ -43,6 +47,6 @@ search-before-answer so the agent reads the palace instead of guessing.
 
 ## Cursor-specific notes
 
-- The `mempalace-mcp` server is auto-registered by this plugin. Once installed, all 36 MemPalace MCP tools (`mempalace_search`, `mempalace_add_drawer`, `mempalace_diary_write`, `mempalace_check_duplicate`, `mempalace_diary_read`, etc.) are available to the agent without any further configuration.
+- The `mempalace-mcp` server is auto-registered by this plugin. Once installed, the available MemPalace MCP tools (`mempalace_search`, `mempalace_add_drawer`, `mempalace_diary_write`, `mempalace_check_duplicate`, `mempalace_diary_read`, etc.) are available to the agent without any further configuration.
 - For automatic background saving every N agent turns plus session-start memory recall, also install the Cursor hooks separately by running `hooks/cursor/install.sh --scope user` from a cloned MemPalace repo. See [`website/guide/cursor-hooks.md`](../../website/guide/cursor-hooks.md) for the full walkthrough.
 - The recommended `agent_name` when calling `mempalace_diary_write` from a Cursor session is `cursor-ide` (matches the precedent of `claude-code` and `codex`).

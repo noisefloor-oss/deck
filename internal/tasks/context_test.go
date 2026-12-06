@@ -14,7 +14,7 @@ func validContextResult(root string) map[string]any {
 	return map[string]any{
 		"schemaVersion": 5, "start": root, "projectBoundary": root,
 		"storePath":          filepath.Join(root, ".tasks", "tasks.sqlite"),
-		"storeOwnerBoundary": "", "storeSchemaVersion": 0, "engineSchemaVersion": 6,
+		"storeOwnerBoundary": "", "storeSchemaVersion": 0, "engineSchemaVersion": 7,
 		"docsPath":        ".tasks/docs/PRD.md",
 		"preferencesPath": ".tasks/preferences.json",
 		"initialized":     false, "writable": true,
@@ -162,7 +162,7 @@ func TestEngineContextRequiresExactSchemaAndRegisteredBoundary(t *testing.T) {
 
 	t.Run("current initialized store", func(t *testing.T) {
 		response := validContextResult(root)
-		response["storeSchemaVersion"] = 6
+		response["storeSchemaVersion"] = 7
 		response["initialized"] = true
 		if _, err := resolveEngineProjectContext(context.Background(), writeContextResponse(t, response), root); err != nil {
 			t.Fatalf("current store schema rejected: %v", err)

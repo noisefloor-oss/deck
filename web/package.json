@@ -16,6 +16,7 @@
     "test:files": "node tools/files-panel-probe.mjs",
     "test:image-viewer": "node tools/image-viewer-probe.mjs",
     "test:tasks": "node tools/tasks-panel-probe.mjs",
+    "test:tasks-refresh": "node tools/task-refresh-probe.mjs",
     "test:attention": "NOISEDECK_ATTENTION_PROBE=1 node tools/tasks-panel-probe.mjs",
     "test:activity": "NOISEDECK_ACTIVITY_PROBE=1 node tools/tasks-panel-probe.mjs",
     "test:composer": "NOISEDECK_COMPOSER_PROBE=1 node tools/tasks-panel-probe.mjs",

@@ -1659,6 +1659,30 @@ test("the Add PRD modal names the canonical file without claiming a path", async
   assert.ok(html.includes('type="file" accept=".md"'), "browse, beside the drop zone");
 });
 
+test("a path-only refresh updates the Add PRD destination and Board options target", async () => {
+  let docsPath = "d";
+  const opened: string[] = [];
+  const { box, panel } = await readyPanel({
+    getTaskmasterInfo: () => Promise.resolve({
+      path: "/x", config_path: "c", tasks_path: "t", docs_path: docsPath,
+    }),
+  }, { onOpenPrd: (path) => opened.push(path) });
+  box.click("[data-tm-add-prd]");
+  assert.ok(box.html().includes(">d/prd.md<"));
+
+  docsPath = "/new-docs";
+  await panel.refresh();
+  assert.ok(box.html().includes(">/new-docs/prd.md<"), "Add PRD renders the new absolute destination");
+  assert.equal(box.html().includes(">d/prd.md<"), false, "the stale destination is gone");
+
+  const state = panel as unknown as { addPrdOpen: boolean; boardOptionsOpen: boolean };
+  state.addPrdOpen = false;
+  state.boardOptionsOpen = true;
+  panel.render();
+  box.click("[data-tm-open-prd]");
+  assert.deepEqual(opened, ["/new-docs/PRD.md"], "Board options opens the new relative target");
+});
+
 test("an open panel observes a later canonical backlog response", async () => {
   let tasks = sampleTasks;
   let reads = 0;
@@ -1689,6 +1713,47 @@ test("an open panel observes a later canonical backlog response", async () => {
   const readsAtClose = reads;
   assert.equal(await timer.fire(), false);
   assert.equal(reads, readsAtClose, "a closed board performs no canonical read");
+});
+
+test("an explicit refresh reuses an unchanged board and redraws a changed one", async () => {
+  let tasks = sampleTasks;
+  const { box, panel } = await readyPanel({
+    listTaskmasterTasks: () => Promise.resolve(tasks),
+  });
+  const writes = box.writes();
+
+  await panel.refresh();
+  assert.equal(box.writes(), writes, "an identical canonical answer keeps the existing card DOM");
+
+  tasks = { master: { tasks: [{ id: "8", title: "changed elsewhere", status: "pending" }] } };
+  await panel.refresh();
+  assert.ok(box.writes() > writes, "a changed canonical answer redraws");
+  assert.ok(box.html().includes("changed elsewhere"));
+});
+
+test("reopening reconciles model-only updates and preserves a truly unchanged board", async () => {
+  let tasks = sampleTasks;
+  const timer = fakeTimer();
+  const model = new TaskmasterPanelModel(fakeApi({
+    listTaskmasterTasks: () => Promise.resolve(tasks),
+  }), "p1");
+  const box = fakeContainer();
+  const panel = new TaskmasterPanel(box.el, model, {}, timer);
+  await panel.refresh();
+  await panel.open();
+  panel.close();
+
+  tasks = { master: { tasks: [{ id: "8", title: "updated while closed", status: "pending" }] } };
+  await model.refresh();
+  assert.equal(box.html().includes("updated while closed"), false,
+    "a model-only read does not draw behind the closed panel");
+
+  await panel.open();
+  assert.ok(box.html().includes("updated while closed"), "reopening renders the unrendered model state");
+  const writes = box.writes();
+  await panel.refresh();
+  assert.equal(box.writes(), writes, "a rendered and current presentation keeps its existing nodes");
+  panel.dispose();
 });
 
 test("an unchanged observation preserves the board DOM and focus", async () => {
@@ -1953,7 +2018,7 @@ test("an open onboarding panel observes external project initialization", async 
   panel.dispose();
 });
 
-test("closing during a canonical refresh suppresses its repaint and successor", async () => {
+test("a late closed-panel response repaints only when reopened", async () => {
   let delayed = false;
   let release!: (tasks: TaskmasterTasks) => void;
   const gate = new Promise<TaskmasterTasks>((resolve) => { release = resolve; });
@@ -1973,6 +2038,10 @@ test("closing during a canonical refresh suppresses its repaint and successor", 
 
   assert.equal(box.html(), beforeHTML, "a response from the closed lifecycle does not repaint");
   assert.equal(timer.pending(), 0, "the late completion cannot restart observation");
+
+  await panel.open();
+  assert.ok(box.html().includes("too late"), "reopening reconciles the model update that arrived after close");
+  panel.dispose();
 });
 
 test("the same scheduler follows an active generation and returns to the idle cadence", async () => {

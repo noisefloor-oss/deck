@@ -84,7 +84,12 @@ rule and the other integrations — lives in
 
 `mempalace_search` takes a short natural-language `query` (keywords or a
 question — not a system prompt or pasted conversation) plus optional
-`wing` / `room` filters and `limit` (default 5).
+`wing` / `room` filters and `limit` (default 5). In 3.12, search returns ranked
+candidates without an implicit distance cutoff. Check that the drawer supports
+the claim even when search returns results. For an exact phrase or identifier,
+use the lexical search option if the tool offers it. Pass `max_distance`
+explicitly if the task calls for a distance cutoff. For PQL, use uppercase
+clauses such as `FIND auth IN backend`.
 
 **Active coordination is not recall.** When delegating work to another
 agent on the shared hub — or waiting for its reply or patch — use the

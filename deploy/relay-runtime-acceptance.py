@@ -40,7 +40,7 @@ for token in (None, 'wrong-token'):
         assert error.code == 401, error.code
     else:
         raise AssertionError('unauthenticated relay access succeeded')
-assert call('initialize', params)['serverInfo']['version'] == '3.11.0'
+assert call('initialize', params)['serverInfo']['version'] == '3.12.0'
 def tool(name, arguments):
     result = call('tools/call', {'name':name, 'arguments':arguments})
     assert not result.get('isError'), result

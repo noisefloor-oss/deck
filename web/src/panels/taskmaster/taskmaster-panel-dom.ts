@@ -134,6 +134,9 @@ export class TaskmasterPanel {
   private confirmReplace = false;
   private uploading = false;
   private generation = 0;
+  // The model can advance while the panel is closed; only a completed render
+  // makes its presentation current.
+  private renderedPresentationKey: string | null = null;
   private dialogReturnSelector: string | null = null;
   private dialogFocusCleanup: (() => void) | null = null;
   // Dialogs are a screen of the workspace's one modal, outside the docked
@@ -188,13 +191,14 @@ export class TaskmasterPanel {
   }
 
   // refresh re-reads the engine task response and PRD documents, then
-  // redraws. The workspace uses it once while mounting to populate the
-  // title-bar count, and open() uses it again before starting live observation.
+  // redraws only when their presentation changes. The workspace uses it
+  // once while mounting to populate the title-bar count, and open() uses it
+  // again before starting live observation.
   async refresh(): Promise<void> {
     const generation = this.generation;
     await this.model.refresh();
     if (this.disposed || generation !== this.generation) return;
-    this.render();
+    if (this.renderedPresentationKey !== this.presentationKey()) this.render();
     this.syncPolling();
   }
 
@@ -240,6 +244,7 @@ export class TaskmasterPanel {
     this.bindAddTaskEntry();
     this.restoreBoardScroll();
     this.renderModals(modalFocus);
+    this.renderedPresentationKey = this.presentationKey();
   }
 
   // A poll re-renders an open dialog, so what you typed, the caret and
@@ -1037,7 +1042,6 @@ export class TaskmasterPanel {
 
   private async pollOnce(generation: number): Promise<void> {
     if (this.disposed || !this.visible || generation !== this.generation) return;
-    const before = this.presentationKey();
     const runWasActive = this.model.pollActive();
     if (runWasActive) await this.model.pollRun();
     if (this.disposed || !this.visible || generation !== this.generation) return;
@@ -1047,7 +1051,7 @@ export class TaskmasterPanel {
     if (runWasActive && this.model.pollActive()) await this.model.refreshTasks();
     if (!runWasActive) await this.model.refresh();
     if (this.disposed || !this.visible || generation !== this.generation) return;
-    if (before === this.presentationKey()) return;
+    if (this.renderedPresentationKey === this.presentationKey()) return;
     this.render();
   }
 
@@ -1058,6 +1062,8 @@ export class TaskmasterPanel {
     return JSON.stringify([
       this.model.state,
       this.model.tags,
+      this.model.docsPath,
+      this.model.docsRelativePath,
       this.model.prds,
       this.model.selectedPrd,
       this.model.activeRun,

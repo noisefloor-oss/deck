@@ -1,16 +1,18 @@
 diff --git a/mempalace/backends/chroma.py b/mempalace/backends/chroma.py
-index 9117de1..cd18daa 100644
+index ca424d4..3a76994 100644
 --- a/mempalace/backends/chroma.py
 +++ b/mempalace/backends/chroma.py
-@@ -20,9 +20,18 @@ from numbers import Integral
+@@ -17,10 +17,19 @@ from numbers import Integral
  from pathlib import Path
  from typing import Any, Iterable, Iterator, Optional
  
 -import chromadb
+-from chromadb.api.types import validate_where_document
 -from chromadb.config import Settings as _ChromaSettings
 -from chromadb.errors import NotFoundError as _ChromaNotFoundError
 +try:
 +    import chromadb
++    from chromadb.api.types import validate_where_document
 +    from chromadb.config import Settings as _ChromaSettings
 +    from chromadb.errors import NotFoundError as _ChromaNotFoundError
 +except ModuleNotFoundError as exc:
@@ -22,9 +24,9 @@ index 9117de1..cd18daa 100644
 +    class _ChromaNotFoundError(Exception):
 +        pass
  
- from ._inproc_sqlite import open_reader as open_palace_reader
- from ._inproc_sqlite import open_writer as open_palace_writer
-@@ -80,7 +89,7 @@ _ignore_embeddinggemma2_reconstruct_warning()
+ from ..lexical import bm25_scores
+ from ..stored_text import (
+@@ -110,7 +119,7 @@ _ignore_embeddinggemma2_reconstruct_warning()
  # and MemPalace promises the data never leaves the machine. Every client this
  # backend opens says no explicitly, so a future ChromaDB release cannot turn
  # collection back on underneath us. (GHSA-8h77)
@@ -32,8 +34,8 @@ index 9117de1..cd18daa 100644
 +_CLIENT_SETTINGS = _ChromaSettings(anonymized_telemetry=False) if _ChromaSettings else None
  
  
- _REQUIRED_OPERATORS = frozenset({"$eq", "$ne", "$in", "$nin", "$and", "$or", "$contains"})
-@@ -4037,6 +4046,8 @@ class ChromaBackend(BaseBackend):
+ # A healthy HNSW payload should keep link_lists.bin proportional to
+@@ -2966,6 +2975,8 @@ class ChromaBackend(BaseBackend):
      )
  
      def __init__(self):
@@ -42,7 +44,7 @@ index 9117de1..cd18daa 100644
          # palace_path -> PersistentClient
          self._clients: dict[str, Any] = {}
          # palace_path -> (inode, mtime) of chroma.sqlite3 at cache time.
-@@ -4521,9 +4532,10 @@ class ChromaBackend(BaseBackend):
+@@ -3455,9 +3466,10 @@ class ChromaBackend(BaseBackend):
          Probed through :func:`mempalace.backends._magic.has_sqlite_magic`,
          which never opens a plain descriptor on the file -- see that module for
          why a plain open+close of a live database drops the process's POSIX
@@ -56,10 +58,10 @@ index 9117de1..cd18daa 100644
      # ------------------------------------------------------------------
      # Legacy (pre-RFC 001) surface — retained while callers migrate.
 diff --git a/mempalace/embedding.py b/mempalace/embedding.py
-index 4d21062..ae8c38e 100644
+index 1838cee..2fa54fb 100644
 --- a/mempalace/embedding.py
 +++ b/mempalace/embedding.py
-@@ -273,68 +273,10 @@ def _resolve_embeddinggemma_batch_size() -> int:
+@@ -314,74 +314,10 @@ def _resolve_embeddinggemma_batch_size() -> int:
  
  
  def _build_ef_class():
@@ -86,6 +88,9 @@ index 4d21062..ae8c38e 100644
 -        def name() -> str:
 -            return "default"
 -
+-        def __call__(self, input):  # noqa: A002 — ChromaDB EF protocol; embed_query routes here
+-            return super().__call__(as_text_batch(input))
+-
 -        def _forward(self, documents, batch_size=32):
 -            # Every upstream embed path (__call__, embed_query) runs the
 -            # session here, so this is the one place to serialize it.
@@ -94,16 +99,17 @@ index 4d21062..ae8c38e 100644
 -
 -        @cached_property
 -        def model(self):
--            # Upstream builds the InferenceSession with no intra-op thread cap,
--            # so ORT defaults its pool to the physical core count and a
--            # background mine pins every core (#1068). Rebuild the session the
--            # same way upstream does (same SessionOptions, same CoreML pruning,
--            # same model path) but with our cap applied. If upstream's
--            # internals shift, fall back to its uncapped build so embedding
--            # still works.
+-            # Upstream builds the InferenceSession with ORT's defaults, which
+-            # cost a long-lived process twice. There is no intra-op thread cap,
+-            # so the pool defaults to the physical core count and a background
+-            # mine pins every core. And the CPU memory arena is on: it
+-            # grows to the largest batch a mine embeds and never shrinks, so a
+-            # server keeps that high-water mark after every mine.
+-            # Rebuild the session the same way upstream does (same
+-            # SessionOptions, same CoreML pruning, same model path) with the
+-            # arena off and our cap applied. If upstream's internals shift,
+-            # fall back to its build so embedding still works.
 -            cap = getattr(self, "_intra_op_num_threads", 0)
--            if not cap or cap <= 0:
--                return super().model
 -            try:
 -                ort = self.ort
 -                providers = self._preferred_providers or ort.get_available_providers()
@@ -111,7 +117,9 @@ index 4d21062..ae8c38e 100644
 -                so = ort.SessionOptions()
 -                so.log_severity_level = 3
 -                so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
--                so.intra_op_num_threads = cap
+-                so.enable_cpu_mem_arena = False
+-                if cap and cap > 0:
+-                    so.intra_op_num_threads = cap
 -                return ort.InferenceSession(
 -                    os.path.join(self.DOWNLOAD_PATH, self.EXTRACTED_FOLDER_NAME, "model.onnx"),
 -                    providers=providers,
@@ -119,7 +127,7 @@ index 4d21062..ae8c38e 100644
 -                )
 -            except Exception:
 -                logger.warning(
--                    "thread-capped ORT session build failed; using ORT defaults",
+-                    "custom ORT session build failed; using ORT defaults",
 -                    exc_info=True,
 -                )
 -                return super().model
@@ -132,108 +140,32 @@ index 4d21062..ae8c38e 100644
  
  # Embeddinggemma-300m ONNX (q8) — 100+ languages, MRL-truncated to 384 dims so
 diff --git a/mempalace/mcp_server/__init__.py b/mempalace/mcp_server/__init__.py
-index 4aac1bb..5f6243c 100644
+index 14dcdf7..95d8ec5 100644
 --- a/mempalace/mcp_server/__init__.py
 +++ b/mempalace/mcp_server/__init__.py
-@@ -88,11 +88,11 @@ from ..config import (  # noqa: E402
-     strip_lone_surrogates,
- )
- from ..version import __version__  # noqa: E402
--from chromadb.errors import NotFoundError as _ChromaNotFoundError  # noqa: E402
+@@ -77,8 +77,6 @@ from pathlib import Path  # noqa: E402
+ from typing import Optional  # noqa: E402
+ from urllib.parse import urlparse  # noqa: E402
  
- from ..backends.chroma import (  # noqa: E402
+-from chromadb.errors import NotFoundError as _ChromaNotFoundError  # noqa: E402
+-
+ from .. import (  # noqa: E402
+     paths,
+     tool_capabilities as _tool_capabilities,
+@@ -96,6 +94,7 @@ from ..backends.chroma import (  # noqa: E402
+     _HNSW_WRITE_DEFAULTS,
      ChromaBackend,
      ChromaCollection,
 +    _ChromaNotFoundError,
-     _HNSW_WRITE_DEFAULTS,
      _clear_chroma_system_cache,
      _is_own_db_stamp,
-diff --git a/mempalace/palace/__init__.py b/mempalace/palace/__init__.py
-index 9cc1b7c..d7d38fc 100644
---- a/mempalace/palace/__init__.py
-+++ b/mempalace/palace/__init__.py
-@@ -69,7 +69,7 @@ SKIP_DIRS = {
-     "target",
- }
- 
--_DEFAULT_BACKEND = get_backend("chroma")
-+_DEFAULT_BACKEND = None
- _EXPLICIT_BACKEND_ENV = "MEMPALACE_BACKEND_EXPLICIT"
- 
- # Schema version for drawer normalization. Bump when the normalization
-diff --git a/mempalace/palace/palace_lock.py b/mempalace/palace/palace_lock.py
-index 36d4ffa..8f1072e 100644
---- a/mempalace/palace/palace_lock.py
-+++ b/mempalace/palace/palace_lock.py
-@@ -97,11 +97,8 @@ def _validate_palace_fts5_after_mine(
-     # Defer-import: keeps the repair module graph out of mine's hot import path.
-     from ..repair import _close_chroma_handles, maybe_autoheal_fts5_index, sqlite_integrity_errors
- 
--    # Pass the live singleton so the writer's cached PersistentClient actually
--    # gets closed and WAL flushes before the read-only sqlite3 re-open.
--    # A transient ChromaBackend (the default) would only clear its own empty
--    # `_clients` dict and leave _DEFAULT_BACKEND's live handle in place,
--    # which on Windows keeps the sqlite file mmap'd.
-+    # This branch is only for a deliberately selected legacy backend. SQLite
-+    # operation never constructs a Chroma client during import or cleanup.
-     _close_chroma_handles(palace_path, backend=_DEFAULT_BACKEND)
- 
-     errors = sqlite_integrity_errors(palace_path)
-diff --git a/mempalace/repair.py b/mempalace/repair.py
-index 4233545..52d019f 100644
---- a/mempalace/repair.py
-+++ b/mempalace/repair.py
-@@ -43,9 +43,12 @@ from datetime import datetime
- import re
- from typing import Callable, Iterator, Optional
- 
--from chromadb.errors import NotFoundError as ChromaNotFoundError
--
--from .backends.chroma import ChromaBackend, _clear_chroma_system_cache, hnsw_capacity_status
-+from .backends.chroma import (
-+    ChromaBackend,
-+    _ChromaNotFoundError as ChromaNotFoundError,
-+    _clear_chroma_system_cache,
-+    hnsw_capacity_status,
-+)
- 
- # sqlite_read_uri stays in this module's namespace: callers and tests reach the
- # read-only URI through repair. Connections to chroma.sqlite3 go through
-diff --git a/pyproject.toml b/pyproject.toml
-index 2395c03..1fff63c 100644
---- a/pyproject.toml
-+++ b/pyproject.toml
-@@ -27,7 +27,7 @@ classifiers = [
-     "Topic :: Utilities",
- ]
- dependencies = [
--    "chromadb>=1.5.4,<2",
-+    "certifi>=2026.10.23",
-     "pyyaml>=6.0,<7",
-     "tomli>=2.0.0; python_version < '3.11'",
-     # Multilingual embedding model deps. Onboarding now offers the
-@@ -40,6 +40,7 @@ dependencies = [
-     "huggingface_hub>=0.20",
-     "tokenizers>=0.15",
-     "numpy>=1.24",
-+    "onnxruntime>=1.21; python_version >= '3.11'",
-     # Tier 6a content-date extraction uses dateutil for natural-language
-     # date parsing (filename + content body branches). It happens to install
-     # transitively today via chromadb→kubernetes→python-dateutil, but that
-@@ -60,7 +61,6 @@ mempalace-mcp = "mempalace.mcp_proxy:main"
- mempalace-light-mcp = "mempalace.mcp_light_server:main"
- 
- [project.entry-points."mempalace.backends"]
--chroma = "mempalace.backends.chroma:ChromaBackend"
- milvus = "mempalace.backends.milvus:MilvusBackend"
- pgvector = "mempalace.backends.pgvector:PgVectorBackend"
- qdrant = "mempalace.backends.qdrant:QdrantBackend"
+     _note_own_db_stamp,
 diff --git a/mempalace/minilm_onnx.py b/mempalace/minilm_onnx.py
 new file mode 100644
-index 0000000..e5ffd6f
+index 0000000..169da75
 --- /dev/null
 +++ b/mempalace/minilm_onnx.py
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,178 @@
 +"""Local all-MiniLM-L6-v2 inference without a vector-database dependency."""
 +
 +from __future__ import annotations
@@ -364,6 +296,7 @@ index 0000000..e5ffd6f
 +        if not set(providers).issubset(self.ort.get_available_providers()):
 +            raise ValueError("a requested ONNX Runtime provider is unavailable")
 +        options = self.ort.SessionOptions()
++        options.enable_cpu_mem_arena = False
 +        options.log_severity_level = 3
 +        options.graph_optimization_level = self.ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 +        if self._intra_op_num_threads > 0:
@@ -399,6 +332,9 @@ index 0000000..e5ffd6f
 +        return np.concatenate(outputs) if outputs else np.empty((0, 384), dtype=np.float32)
 +
 +    def __call__(self, input):
++        from .embedding import as_text_batch
++
++        input = as_text_batch(input)
 +        if isinstance(input, str) or not isinstance(input, (list, tuple)):
 +            raise TypeError("MiniLM input must be a list of documents")
 +        if not all(isinstance(text, str) for text in input):
@@ -408,3 +344,93 @@ index 0000000..e5ffd6f
 +
 +    def embed_query(self, input):
 +        return self(input)
+diff --git a/mempalace/palace/__init__.py b/mempalace/palace/__init__.py
+index 98416b3..002e127 100644
+--- a/mempalace/palace/__init__.py
++++ b/mempalace/palace/__init__.py
+@@ -76,7 +76,7 @@ SKIP_DIRS = {
+     ".worktrees",
+ }
+ 
+-_DEFAULT_BACKEND = get_backend("chroma")
++_DEFAULT_BACKEND = None
+ _EXPLICIT_BACKEND_ENV = "MEMPALACE_BACKEND_EXPLICIT"
+ 
+ # Schema version for drawer normalization. Bump when the normalization
+diff --git a/mempalace/palace/palace_lock.py b/mempalace/palace/palace_lock.py
+index c0a97cd..b032f94 100644
+--- a/mempalace/palace/palace_lock.py
++++ b/mempalace/palace/palace_lock.py
+@@ -96,11 +96,8 @@ def _validate_palace_fts5_after_mine(
+     # Defer-import: keeps the repair module graph out of mine's hot import path.
+     from ..repair import _close_chroma_handles, maybe_autoheal_fts5_index, sqlite_integrity_errors
+ 
+-    # Pass the live singleton so the writer's cached PersistentClient actually
+-    # gets closed and WAL flushes before the read-only sqlite3 re-open.
+-    # A transient ChromaBackend (the default) would only clear its own empty
+-    # `_clients` dict and leave _DEFAULT_BACKEND's live handle in place,
+-    # which on Windows keeps the sqlite file mmap'd.
++    # This branch is only for a deliberately selected legacy backend. SQLite
++    # operation never constructs a Chroma client during import or cleanup.
+     _close_chroma_handles(palace_path, backend=_DEFAULT_BACKEND)
+ 
+     errors = sqlite_integrity_errors(palace_path)
+diff --git a/mempalace/repair.py b/mempalace/repair.py
+index f706bc8..3df23be 100644
+--- a/mempalace/repair.py
++++ b/mempalace/repair.py
+@@ -42,8 +42,6 @@ from contextlib import closing, suppress
+ from dataclasses import dataclass
+ from typing import Callable, Iterator, Optional
+ 
+-from chromadb.errors import NotFoundError as ChromaNotFoundError
+-
+ from . import paths
+ from .backends._inproc_sqlite import (
+     open_reader as open_palace_reader,
+@@ -52,6 +50,7 @@ from .backends._inproc_sqlite import (
+ )
+ from .backends.chroma import (
+     ChromaBackend,
++    _ChromaNotFoundError as ChromaNotFoundError,
+     _clear_chroma_system_cache,
+     hnsw_capacity_status,
+     searchable_coverage,
+diff --git a/pyproject.toml b/pyproject.toml
+index 776c1e6..bf8917e 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -3,7 +3,7 @@ name = "mempalace"
+ version = "3.12.0"
+ description = "Give your AI a memory — mine projects and conversations into a searchable palace. No API key required."
+ readme = "README.md"
+-requires-python = ">=3.10"
++requires-python = ">=3.11"
+ license = "MIT"
+ authors = [
+     {name = "milla-jovovich"},
+@@ -26,7 +26,7 @@ classifiers = [
+     "Topic :: Utilities",
+ ]
+ dependencies = [
+-    "chromadb>=1.5.4,<2",
++    "certifi>=2026.10.23",
+     "pyyaml>=6.0,<7",
+     "tomli>=2.0.0; python_version < '3.11'",
+     # Multilingual embedding model deps (embeddinggemma-300m ONNX), kept as
+@@ -36,6 +36,7 @@ dependencies = [
+     "huggingface_hub>=0.20",
+     "tokenizers>=0.15",
+     "numpy>=1.24",
++    "onnxruntime>=1.21; python_version >= '3.11'",
+     # Tier 6a content-date extraction uses dateutil for natural-language
+     # date parsing (filename + content body branches). It happens to install
+     # transitively today via chromadb→kubernetes→python-dateutil, but that
+@@ -56,7 +57,6 @@ mempalace-mcp = "mempalace.mcp_proxy:main"
+ mempalace-light-mcp = "mempalace.mcp_light_server:main"
+ 
+ [project.entry-points."mempalace.backends"]
+-chroma = "mempalace.backends.chroma:ChromaBackend"
+ milvus = "mempalace.backends.milvus:MilvusBackend"
+ pgvector = "mempalace.backends.pgvector:PgVectorBackend"
+ qdrant = "mempalace.backends.qdrant:QdrantBackend"

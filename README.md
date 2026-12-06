@@ -104,7 +104,7 @@ Code and Codex. Crush is bundled as a CLI, but has no Deck conversation picker.
 | `cursor-agent` | `2026.12.04-3564be9` | 2026-12-05 | Manual | None | Unknown |
 | `devin` | `3000.16.16` | 2026-12-04 | Manual | None | Unknown |
 | `grok` | `1.0.104` | 2026-12-05 | Manual | None | Unknown |
-| `omp` | `19.4.4` | 2026-12-05 | Live | None | Unknown |
+| `omp` | `19.4.6` | 2026-12-06 | Live | None | Unknown |
 | `pi` | `1.8.0` | 2026-12-03 | Live | ChatGPT, Anthropic | Input, ended turn |
 | `crush` | `0.105.0` | 2026-12-03 | Manual | None | Unknown |
 <!-- harness-pins:end -->

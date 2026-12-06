@@ -1,8 +1,8 @@
 # Project tasks
 
 Task boards are driven by the bundled Tasks engine, not by Deck itself.
-The image pins Tasks v2.11.1 at commit
-`8819ac2c08e00c7f3757882b82e9f5d0ca83a8ff` and uses `noise tasks` as its
+The image pins Tasks v2.11.2 at commit
+`3a391c3329ff108dab8d3f3e1382015f68b3c54f` and uses `noise tasks` as its
 command-line interface.
 
 Deck discovers each project's task state through the engine's versioned,
@@ -10,14 +10,14 @@ read-only `noise tasks context --json` schema 5 contract. The only
 task-state authority is the repository-family SQLite store at
 `<git-common-dir>/noise-tasks/tasks.sqlite`. Linked worktrees of one
 repository share current revisions and claims, and no file inside a
-worktree is task state. Tasks 2.11.1 uses SQLite store schema 6; the context
+worktree is task state. Tasks 2.11.2 uses SQLite store schema 7; the context
 JSON schema remains 5. Migration or adoption recovery blocks access until
 the engine completes recovery.
 
-Before the first mutation with Tasks 2.11.1, stop family writers, create and
+Before an older store's first write with Tasks 2.11.2, stop family writers,
 verify a backup, and update every checkout and linked worktree to the same
-release. The first mutation upgrades store schema 5 to 6; older binaries then
-refuse that store. Read-only context inspection does not perform the upgrade.
+release. The first write upgrades the store to schema 7. Older binaries then
+refuse that store. Read-only context inspection leaves the store schema alone.
 
 A task family whose one-way migration from the retired JSON store is
 incomplete fails closed. The engine's own migration guide owns that

@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-ARG NOISE_TASKS_REF=8819ac2c08e00c7f3757882b82e9f5d0ca83a8ff
-ARG NOISE_TASKS_VERSION=2.11.1
-ARG NOISE_VISUAL_DIFF_REF=5e16c74a04acfa647f608aece43821def8417c1d
-ARG NOISE_VISUAL_DIFF_VERSION=0.14.3
+ARG NOISE_TASKS_REF=3a391c3329ff108dab8d3f3e1382015f68b3c54f
+ARG NOISE_TASKS_VERSION=2.11.2
+ARG NOISE_VISUAL_DIFF_REF=7c152e65d8bd3c8225e89cb1de1b083ff6db4737
+ARG NOISE_VISUAL_DIFF_VERSION=0.14.4
 ARG NOISE_SDLC_REF=b34149d25f6ca679277c710b2eab1216c65b1a3b
 ARG NOISE_SDLC_VERSION=0.5.0
-ARG NOISE_A2A_REF=daea68e468ad76519631cdc0be1e020a2f192c39
-ARG NOISE_A2A_VERSION=0.2.4
+ARG NOISE_A2A_REF=44bfa236fa17bab94ea0a2d8aa021711b70c4461
+ARG NOISE_A2A_VERSION=0.2.5
 
 ARG KIMI_VERSION=2.9.0
 ARG OPENCODE_VERSION=1.19.6
@@ -476,7 +476,7 @@ RUN set -eu; \
     test "$(cat /tmp/noisetask.stderr)" = "warning: noisetask is deprecated; use noise tasks (or noise-tasks); removal is gated by the published migration plan"; \
     test "$(wc -l </tmp/noisetask.stderr)" -eq 1; \
     noise tasks context --json >/tmp/noise-context.json; \
-    node -e 'const c=JSON.parse(require("fs").readFileSync("/tmp/noise-context.json","utf8")); if(c.schemaVersion!==5 || c.storeOwnerBoundary!=="" || c.storeSchemaVersion!==0 || c.engineSchemaVersion!==6 || c.projectBoundary!=="/" || c.storePath!=="/.tasks/tasks.sqlite" || c.docsPath!==".tasks/docs/PRD.md" || c.preferencesPath!==".tasks/preferences.json" || c.initialized!==false || c.blocked!==false || c.blockedReason!=="") process.exit(1)'; \
+    node -e 'const c=JSON.parse(require("fs").readFileSync("/tmp/noise-context.json","utf8")); if(c.schemaVersion!==5 || c.storeOwnerBoundary!=="" || c.storeSchemaVersion!==0 || c.engineSchemaVersion!==7 || c.projectBoundary!=="/" || c.storePath!=="/.tasks/tasks.sqlite" || c.docsPath!==".tasks/docs/PRD.md" || c.preferencesPath!==".tasks/preferences.json" || c.initialized!==false || c.blocked!==false || c.blockedReason!=="") process.exit(1)'; \
     noise tasks live feed --help >/tmp/feed.stdout 2>/tmp/feed.stderr; \
     test ! -s /tmp/feed.stderr; \
     grep -q -- '-since' /tmp/feed.stdout; \
@@ -688,7 +688,7 @@ ARG CURSOR_AGENT_SHA256_ARM64=53792978c23e6fdd50f7153908a3e0a4afa41d861026c16fd7
 ARG GROK_VERSION=1.0.104
 # Oh My Pi 18.13.3 requires Bun 1.4.4 or later.
 ARG BUN_VERSION=1.4.4
-ARG OMP_VERSION=19.4.4
+ARG OMP_VERSION=19.4.6
 ARG CRUSH_VERSION
 ARG PI_VERSION=1.8.0
 ARG DEVIN_VERSION=3000.16.16
@@ -960,8 +960,8 @@ FROM runtime AS mempalace
 ARG NOISEDECK_RUNTIME_UID=1026
 ARG NOISEDECK_RUNTIME_GID=100
 ARG UV_VERSION=0.13.5
-ARG MEMPALACE_VERSION=3.11.0
-ARG MEMPALACE_COMMIT=602d796c699cabba2971982cd9dccbbf46abfe79
+ARG MEMPALACE_VERSION=3.12.0
+ARG MEMPALACE_COMMIT=4df7b830ff1398332d4118884520a24f1aab9cc1
 COPY deploy/mempalace/security-uv.lock /tmp/security-uv.lock
 COPY deploy/mempalace/sqlite-only.patch /tmp/sqlite-only.patch
 COPY deploy/mempalace/migrate-to-sqlite.py /tmp/migrate-to-sqlite.py

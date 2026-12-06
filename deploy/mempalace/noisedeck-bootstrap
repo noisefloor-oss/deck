@@ -49,7 +49,7 @@ if ! /usr/local/bin/noisedeck-provision; then
   echo "noisedeck-bootstrap: composed provider provisioning failed; affected provider launches will refuse with remediation" >&2
 fi
 
-# MemPalace 3.11.0 keeps a fresh install's configuration under ~/.config
+# MemPalace 3.12.0 keeps a fresh install's configuration under ~/.config
 # unless ~/.mempalace already holds a config.json. The store is mounted at
 # ~/.mempalace, so the servers are told so, and a config.json is written
 # there once so that every later command, agent shells included, resolves
@@ -147,7 +147,7 @@ while time.monotonic() < deadline:
             "Authorization": "Bearer " + os.environ["A2A_MCP_TOKEN"]})
         with opener.open(request, timeout=2) as response:
             result = json.load(response)
-        if result.get("result", {}).get("serverInfo", {}).get("version") == "3.11.0":
+        if result.get("result", {}).get("serverInfo", {}).get("version") == "3.12.0":
             anonymous = urllib.request.Request(os.environ["A2A_MCP_URL"], data=payload,
                                                headers={"Content-Type": "application/json"})
             try:
