@@ -71,11 +71,19 @@ COPY deploy/ubuntu-mirror.sh /tmp/noisedeck-ubuntu-mirror.sh
 RUN sh /tmp/noisedeck-ubuntu-mirror.sh && rm /tmp/noisedeck-ubuntu-mirror.sh
 # USN-8956-1 fixes the Brotli decoder in Noble (CVE-2026-111497).
 # USN-8996-1 fixes APT package verification; disable vulnerable retries during the upgrade.
+# Refresh the installed Noble D-Bus and glibc packages from the pinned browser base.
 RUN apt-get -o Acquire::Retries=0 update \
     && apt-get -o Acquire::Retries=0 install -y --no-install-recommends apt libapt-pkg6.0t64 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 2.8.4ubuntu0.1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libapt-pkg6.0t64)" ge 2.8.4ubuntu0.1 \
-    && apt-get install -y --no-install-recommends unzip libbrotli1 \
+    && apt-get install -y --no-install-recommends unzip libbrotli1 libc-bin libc6 \
+      dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common dbus-user-session libdbus-1-3 \
+    && for pkg in dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common dbus-user-session libdbus-1-3; do \
+         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge 1.14.10-4ubuntu4.2 || exit 1; \
+       done \
+    && for pkg in libc-bin libc6; do \
+         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$pkg")" ge 2.39-0ubuntu8.13 || exit 1; \
+       done \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge 1.1.0-2ubuntu0.1 \
     && apt-get purge -y gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0 \
     && rm -rf /var/lib/apt/lists/* /ms-playwright \
