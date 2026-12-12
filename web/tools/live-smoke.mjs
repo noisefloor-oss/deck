@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import net from "node:net";
 import { assertMobileSheetMotion, assertSheetResize } from "./mobile-sheet-motion.mjs";
+import { accessibleDescription } from "./accessibility.mjs";
 
 // This host is redeployed often, so its durable browser install lives outside
 // the checkout. CI and normal developer machines keep Playwright's default.
@@ -986,6 +987,20 @@ try {
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   }, "the status text stays one line and truncates with an ellipsis");
+  assert.equal(await page.locator("[title]").count(), 0, "no native tooltip survives in the live workspace");
+  const sidebarResize = page.locator("[data-sidebar-resize]");
+  const resizeHint = "Drag to resize. Use Left or Right, Home or End. Press Enter or double-click to reset.";
+  assert.equal(await sidebarResize.getAttribute("title"), null, "the sidebar resize hairline has no native tooltip");
+  await sidebarResize.hover();
+  await assertHint("hover over the sidebar resize hairline", resizeHint);
+  await page.mouse.move(800, 600);
+  await page.keyboard.press("Shift");
+  await sidebarResize.focus();
+  await assertHint("keyboard focus on the sidebar resize hairline", resizeHint);
+  assert.equal(await accessibleDescription(page, "[data-sidebar-resize]"), resizeHint,
+    "the resize instructions remain in the accessibility tree without a native title");
+  await settleNeutral();
+  await assertEmpty("pointer and focus leaving the sidebar resize hairline");
   await moreButton.hover();
   await assertHint("hover over More", moreHint);
   assert.equal(await infoStatus.evaluate((el) => getComputedStyle(el).color),

@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/noisefloor-oss/deck/internal/provider"
+	"github.com/noisefloor-oss/deck/internal/tmux"
 )
 
 // Duration is a time.Duration that unmarshals from YAML strings like "15s".
@@ -838,10 +839,8 @@ func (c *Config) Validate() error {
 	}
 	if c.Tmux.SessionPrefix == "" {
 		add("tmux.session_prefix: required")
-	} else if strings.ContainsAny(c.Tmux.SessionPrefix, ".:") {
-		// '.' and ':' are tmux target-syntax separators; a prefix containing
-		// them would make every session name unaddressable.
-		add("tmux.session_prefix %q: must not contain '.' or ':'", c.Tmux.SessionPrefix)
+	} else if err := tmux.ValidateSessionName(c.Tmux.SessionPrefix + "00000000-r-00000000000000000000000000000000"); err != nil {
+		add("tmux.session_prefix %q: %v", c.Tmux.SessionPrefix, err)
 	}
 	if c.Tmux.ScrollbackLines <= 0 {
 		add("tmux.scrollback_lines: must be positive (PRD open question 5 bounds it)")

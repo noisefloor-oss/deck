@@ -160,7 +160,7 @@ function makeHarness(notified?: () => void): Harness {
       return null;
     },
     querySelectorAll(selector: string) {
-      return selector === "[data-project-toggle]" ? [toggle] : [];
+      return selector === "[data-project-toggle]" && container.innerHTML.includes("data-project-toggle") ? [toggle] : [];
     },
   }) as FakeElement & { writes: number; html: string };
   let writes = 0;
@@ -207,7 +207,7 @@ function makeHarness(notified?: () => void): Harness {
   return { sidebar, container, list: listWithHtml, metaSpan, toggle, group };
 }
 
-function withEnv(run: (harness: Harness) => void, notified?: () => void): void {
+async function withEnv(run: (harness: Harness) => void | Promise<void>, notified?: () => void): Promise<void> {
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
   const originalCSS = (globalThis as unknown as { CSS?: unknown }).CSS;
@@ -227,7 +227,8 @@ function withEnv(run: (harness: Harness) => void, notified?: () => void): void {
   const harness = makeHarness(notified);
 
   try {
-    run(harness);
+    await Promise.resolve();
+    await run(harness);
   } finally {
     harness.sidebar.dispose();
     (globalThis as unknown as { window?: unknown }).window = originalWindow;
@@ -236,18 +237,18 @@ function withEnv(run: (harness: Harness) => void, notified?: () => void): void {
   }
 }
 
-test("a render whose markup matches the last paint leaves the container alone", () => {
-  withEnv(({ sidebar, container }) => {
-    assert.equal(container.writes, 1, "construction paints once");
+test("a render whose markup matches the last paint leaves the container alone", async () => {
+  await withEnv(async ({ sidebar, container }) => {
+    assert.equal(container.writes, 2, "construction paints the loading state and the restored list");
     sidebar.render();
     sidebar.render();
-    assert.equal(container.writes, 1,
+    assert.equal(container.writes, 2,
       "a render that rebuilds the identical string rewrote the container — the skip is not firing");
   });
 });
 
-test("a stale list paints dimmed and inert, and an unanswered one paints bands", () => {
-  withEnv(({ sidebar, container }) => {
+test("a stale list paints dimmed and inert, and an unanswered one paints bands", async () => {
+  await withEnv(async ({ sidebar, container }) => {
     const model = (sidebar as unknown as { model: { stale: boolean; listState: string; registryReadOk: boolean; groups: unknown[] } }).model;
     assert.ok(!container.html.includes("data-list-stale"), "a served list is live");
     model.stale = true;
@@ -271,20 +272,20 @@ test("a stale list paints dimmed and inert, and an unanswered one paints bands",
   });
 });
 
-test("a model change still repaints through the same render path", () => {
-  withEnv(({ sidebar, container, group }) => {
+test("a model change still repaints through the same render path", async () => {
+  await withEnv(async ({ sidebar, container, group }) => {
     group.project.name = "beta";
     sidebar.render();
-    assert.equal(container.writes, 2, "a changed rail must paint");
+    assert.equal(container.writes, 3, "a changed rail must paint");
     assert.match(container.html, /beta/, "the painted markup carries the new state");
     group.project.name = "alpha";
     sidebar.render();
-    assert.equal(container.writes, 3, "returning to a prior string is still a change against the last paint");
+    assert.equal(container.writes, 4, "returning to a prior string is still a change against the last paint");
   });
 });
 
-test("an unchanged render does not re-bind the row controls", () => {
-  withEnv(({ sidebar, toggle, list }) => {
+test("an unchanged render does not re-bind the row controls", async () => {
+  await withEnv(async ({ sidebar, toggle, list }) => {
     sidebar.render();
     // One bound listener toggles the project once and its rail hides; a
     // re-bound listener set would toggle twice and leave it expanded.
@@ -294,51 +295,51 @@ test("an unchanged render does not re-bind the row controls", () => {
   });
 });
 
-test("streaming edges patch the span, reach the next paint, and converge without stranding", () => {
-  withEnv(({ sidebar, container, metaSpan }) => {
+test("streaming edges patch the span, reach the next paint, and converge without stranding", async () => {
+  await withEnv(async ({ sidebar, container, metaSpan }) => {
     sidebar.setStreaming("s1", true);
     assert.match(metaSpan.innerHTML, /output streaming/, "the edge patched the span in place");
-    assert.equal(container.writes, 1, "the edge itself renders nothing");
+    assert.equal(container.writes, 2, "the edge itself renders nothing beyond the initial loading and restored paints");
     sidebar.render();
-    assert.equal(container.writes, 2);
+    assert.equal(container.writes, 3);
     assert.match(container.html, /output streaming/,
       "the streaming flag is a string input, so the next render paints it");
 
     sidebar.setStreaming("s1", false);
     assert.equal(metaSpan.innerHTML, "", "silence restored the span's passive bytes");
     sidebar.render();
-    assert.equal(container.writes, 3);
+    assert.equal(container.writes, 4);
     assert.doesNotMatch(container.html, /output streaming/);
 
     sidebar.render();
-    assert.equal(container.writes, 3,
+    assert.equal(container.writes, 4,
       "a string that has converged back to the cache skips again");
     assert.equal(metaSpan.innerHTML, "",
       "the skipped render left the span holding exactly the bytes the cache says it holds");
   });
 });
 
-test("renderProjectList drops the cache, so the next full render paints", () => {
-  withEnv(({ sidebar, container }) => {
+test("renderProjectList drops the cache, so the next full render paints", async () => {
+  await withEnv(async ({ sidebar, container }) => {
     sidebar.render();
-    assert.equal(container.writes, 1);
+    assert.equal(container.writes, 2);
     const internals = sidebar as unknown as { renderProjectList(): void };
     internals.renderProjectList();
     sidebar.render();
-    assert.equal(container.writes, 2,
+    assert.equal(container.writes, 3,
       "a render after a partial list redraw must paint — the cache no longer describes the container");
   });
 });
 
-test("the project-list observer hears paints and skips alike", () => {
+test("the project-list observer hears paints and skips alike", async () => {
   let fires = 0;
-  withEnv(({ sidebar, group }) => {
-    assert.equal(fires, 1, "the constructor's paint notifies");
+  await withEnv(async ({ sidebar, group }) => {
+    assert.equal(fires, 2, "the constructor's loading and restored paints notify");
     sidebar.render();
-    assert.equal(fires, 1, "a skipped render redraws no rows, so it notifies nothing");
+    assert.equal(fires, 2, "a skipped render redraws no rows, so it notifies nothing");
     group.project.name = "beta";
     sidebar.render();
-    assert.equal(fires, 2, "a painting render notifies");
+    assert.equal(fires, 3, "a painting render notifies");
   }, () => {
     fires += 1;
   });
@@ -368,8 +369,8 @@ function spyInnerHtmlWrites(el: FakeElement): { value: number } {
 // bucket this tick painted. The test stages exactly that race — the tick
 // paints 2m, the refreshed model makes the next render compute 1m again —
 // and requires the repaint anyway.
-test("a meta tick that paints a new bucket forces the next render to repaint", () => {
-  withEnv(({ sidebar, container, metaSpan, group }) => {
+test("a meta tick that paints a new bucket forces the next render to repaint", async () => {
+  await withEnv(async ({ sidebar, container, metaSpan, group }) => {
     const session = group.sessions[0]!;
     const t0 = 1_700_000_000_000;
     const now = { value: t0 };
@@ -410,8 +411,8 @@ test("a meta tick that paints a new bucket forces the next render to repaint", (
 // span at all: assigning innerHTML re-parses and replaces children even
 // for an identical string, restarting the spinner the span may hold. The
 // cache survives the no-op tick, so the next render still skips.
-test("a meta tick that changes nothing writes nothing and keeps the skip armed", () => {
-  withEnv(({ sidebar, container, metaSpan, group }) => {
+test("a meta tick that changes nothing writes nothing and keeps the skip armed", async () => {
+  await withEnv(async ({ sidebar, container, metaSpan, group }) => {
     const session = group.sessions[0]!;
     const t0 = 1_700_000_000_000;
     const now = { value: t0 };

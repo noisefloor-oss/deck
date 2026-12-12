@@ -27,7 +27,7 @@ export function workspaceLayout(): string {
           class="flex h-full w-(--sidebar-w) flex-none flex-col overflow-hidden border-r border-border bg-sidebar-surface max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:w-[min(86vw,var(--sidebar-w))]">
         </aside>
         <div data-sidebar-resize role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
-          title="Drag to resize. Use Left or Right, Home or End. Press Enter or double-click to reset."
+          data-hint="${hints.RESIZE_PROJECT_SIDEBAR}" aria-description="${hints.RESIZE_PROJECT_SIDEBAR}"
           tabindex="0" class="sidebar-resize"></div>
         <!-- The mobile sidebar overlays rather than compressing: as a flex
              sibling it left the terminal 118px of a 390px viewport. The
@@ -75,19 +75,19 @@ export function workspaceLayout(): string {
           <aside data-region="files" aria-label="Files" aria-hidden="true" inert
             class="flex h-full flex-none flex-col overflow-hidden border-l border-border-strong bg-surface"
             data-open="false"><div data-panel-resize="files" role="separator" tabindex="-1" aria-orientation="vertical"
-              aria-label="Resize Files panel" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="files-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
+              aria-label="Resize Files panel" data-hint="${hints.resizePanel("Files")}" aria-description="${hints.resizePanel("Files")}" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="files-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
           <aside data-region="tasks" aria-label="Project tasks" aria-hidden="true" inert
             class="flex h-full flex-none flex-col overflow-hidden border-l border-border-strong bg-surface"
             data-open="false"><div data-panel-resize="tasks" role="separator" tabindex="-1" aria-orientation="vertical"
-              aria-label="Resize Project tasks panel" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="tasks-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
+              aria-label="Resize Project tasks panel" data-hint="${hints.resizePanel("Project tasks")}" aria-description="${hints.resizePanel("Project tasks")}" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="tasks-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
           <aside data-region="chats" aria-label="Chats" aria-hidden="true" inert
             class="flex h-full flex-none flex-col overflow-hidden border-l border-border-strong bg-surface"
             data-open="false"><div data-panel-resize="chats" role="separator" tabindex="-1" aria-orientation="vertical"
-              aria-label="Resize Chats panel" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="chats-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
+              aria-label="Resize Chats panel" data-hint="${hints.resizePanel("Chats")}" aria-description="${hints.resizePanel("Chats")}" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="chats-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
           <aside data-region="assets" aria-label="Assets" aria-hidden="true" inert
             class="flex h-full flex-none flex-col overflow-hidden border-l border-border-strong bg-surface"
             data-open="false"><div data-panel-resize="assets" role="separator" tabindex="-1" aria-orientation="vertical"
-              aria-label="Resize Assets panel" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="assets-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
+              aria-label="Resize Assets panel" data-hint="${hints.resizePanel("Assets")}" aria-description="${hints.resizePanel("Assets")}" hidden class="absolute left-0 top-0 z-10 h-full w-2 cursor-col-resize"></div><div data-region="assets-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div></aside>
           <aside data-region="tutorial" aria-label="Tutorial" aria-hidden="true" inert data-open="false"></aside>
           <div data-region="tutorial-bar" hidden></div>
           <div data-region="tutorial-notice" role="status" hidden class="absolute bottom-2 left-2 z-50 max-w-sm rounded-control border border-border bg-surface p-3 text-text-primary"></div>
@@ -96,7 +96,7 @@ export function workspaceLayout(): string {
       <!-- The info bar: the shell's last row, the chrome bar's --bottom
            modifier at 26px. Content is the hover/focus hint only;
            this region carries the geometry. -->
-      <footer data-region="info-bar" class="chrome chrome-bottom">
+      <footer data-region="info-bar" class="chrome chrome-bottom relative z-[70]">
         <span class="chrome-status min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" data-info-status></span>
         <span data-release-notice role="status" hidden class="ml-auto flex self-stretch flex-none items-center gap-2 whitespace-nowrap text-caption text-text-secondary"></span>
       </footer>

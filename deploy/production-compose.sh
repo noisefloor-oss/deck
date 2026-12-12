@@ -3,6 +3,7 @@ set -eu
 
 usage() {
   echo "usage: $0 <env-file> config|build|apply|verify|deploy|deploy-cached [builder ...]" >&2
+  echo "       $0 <env-file> build-component <component> <source-checkout> <commit> <version>" >&2
   exit 64
 }
 
@@ -21,6 +22,8 @@ env_file="$env_dir/$(basename -- "$env_file")"
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 temporary_files=""
+component_root=""
+component_overlay=""
 
 cleanup() {
   for temporary_file in $temporary_files; do
@@ -29,6 +32,9 @@ cleanup() {
       *) echo "production-compose: refusing to remove unexpected temporary path: $temporary_file" >&2 ;;
     esac
   done
+  case "$component_root" in
+    /tmp/noisedeck-component.*) rm -rf -- "$component_root" ;;
+  esac
 }
 trap cleanup 0
 trap 'exit 129' HUP
@@ -36,6 +42,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 compose() {
+  if test -n "$component_overlay"; then
+    set -- --file "$component_overlay" "$@"
+  fi
   if test -n "${NOISEDECK_RELAY_SSH_DIR:-}"; then
     case "$NOISEDECK_RELAY_SSH_DIR" in
       /*) ;;
@@ -262,7 +271,7 @@ assert detect_backends_for_path(str(pathlib.Path.home()/".mempalace/palace")) ==
     test -f /home/agent/.omp/agent/skills/mempalace/SKILL.md
     test "$(command -v go)" = /usr/local/go/bin/go
     test "$(/bin/bash -lc "command -v go")" = /usr/local/go/bin/go
-    test "$(go version | awk "{print \$3}")" = go1.26.11
+    test "$(go version | awk "{print \$3}")" = go1.26.12
     test "$(go env GOTOOLCHAIN)" = local
     test ! -w /usr/local/go/bin/go
     command -v cc >/dev/null
@@ -359,6 +368,16 @@ case "$action" in
     preflight
     preserve_current_image
     build_images
+    ;;
+  build-component)
+    test "$#" -eq 4 || usage
+    component_root=$(mktemp -d /tmp/noisedeck-component.XXXXXX)
+    NOISEDECK_IMAGE_TAG=$(python3 "$script_dir/component-candidate.py" prepare "$component_root" "$@")
+    export NOISEDECK_IMAGE_TAG
+    component_overlay="$component_root/compose.json"
+    preflight
+    compose build --pull app
+    python3 "$script_dir/component-candidate.py" verify "$component_root" "deck:$NOISEDECK_IMAGE_TAG"
     ;;
   apply)
     test "$#" -eq 0 || usage

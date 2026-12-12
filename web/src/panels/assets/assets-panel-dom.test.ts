@@ -7,6 +7,13 @@ import { ApiError } from "../../api/http.ts";
 
 const NOW = Date.parse("2026-10-18T12:00:00Z");
 
+const setActiveElement = (element: HTMLElement | null) => {
+  Object.defineProperty(globalThis.document, "activeElement", {
+    configurable: true,
+    get: () => element,
+  });
+};
+
 function panel(conflict?: AssetsPanelModel["conflict"]) {
   const model = new AssetsPanelModel({
     listProjectAssets: async () => fixtureAssetListing(NOW),
@@ -192,4 +199,99 @@ test("settled replacements present enabled controls for fresh and queued conflic
   await panel.model.replaceConflict();
   assert.equal(panel.model.conflict, null);
   assert.deepEqual(uploads.at(-1)!.consent, { version: "v-b" });
+});
+
+test("an in-flight delete moves focus from disabled Delete to an enabled footer control", async () => {
+  const panel = flowPanel({
+    listProjectAssets: async () => fixtureAssetListing(NOW),
+    deleteProjectAssets: async (_project, files) => files.map((file) => ({ path: file.path, outcome: "deleted" })),
+    subscribeProjectAssetEvents: () => () => {},
+    uploadProjectFile: async (_project, dest, _body, _consent) => ({ path: dest, size: 1 }),
+  });
+  await panel.model.open();
+  panel.model.selectAll();
+
+  const deleteButton = new globalThis.HTMLElement();
+  Object.assign(deleteButton, {
+    disabled: true,
+    dataset: {},
+    addEventListener: () => {},
+    hasAttribute: (name: string) => name === "data-assets-delete",
+    focus: () => {},
+  });
+  const clearButton = new globalThis.HTMLElement();
+  Object.assign(clearButton, {
+    disabled: false,
+    dataset: {},
+    addEventListener: () => {},
+    focus: () => { setActiveElement(clearButton); },
+  });
+  const rescanButton = new globalThis.HTMLElement();
+  Object.assign(rescanButton, {
+    disabled: false,
+    dataset: {},
+    addEventListener: () => {},
+    hasAttribute: (name: string) => name === "data-assets-rescan",
+    focus: () => { setActiveElement(rescanButton); },
+  });
+  panel.container = {
+    innerHTML: "",
+    contains: () => true,
+    querySelectorAll: () => [],
+    querySelector: (selector: string) => {
+      if (selector === "[data-assets-delete]") return deleteButton;
+      if (selector === "[data-assets-rescan]") return rescanButton;
+      if (selector.includes("[data-assets-clear]:enabled") || selector.includes("[data-assets-delete]:not([disabled])")) return clearButton;
+      return null;
+    },
+  } as unknown as HTMLElement;
+  Object.defineProperty(panel.container, "innerHTML", {
+    set(_value: string) { setActiveElement(null); },
+  });
+
+  setActiveElement(deleteButton);
+  panel.model.deleting = true;
+  panel.render();
+  assert.equal(globalThis.document.activeElement, clearButton);
+  assert.equal(panel.model.deleting, true);
+});
+
+test("Rescan is the focus fallback only when no footer control is enabled", async () => {
+  const panel = flowPanel();
+  const deleteButton = new globalThis.HTMLElement();
+  Object.assign(deleteButton, {
+    disabled: true,
+    dataset: {},
+    addEventListener: () => {},
+    hasAttribute: (name: string) => name === "data-assets-delete",
+    focus: () => {},
+  });
+  const rescanButton = new globalThis.HTMLElement();
+  Object.assign(rescanButton, {
+    disabled: false,
+    dataset: {},
+    addEventListener: () => {},
+    hasAttribute: (name: string) => name === "data-assets-rescan",
+    focus: () => { setActiveElement(rescanButton); },
+  });
+  panel.container = {
+    innerHTML: "",
+    contains: () => true,
+    querySelectorAll: () => [],
+    querySelector: (selector: string) => {
+      if (selector === "[data-assets-delete]") return deleteButton;
+      if (selector === "[data-assets-rescan]") return rescanButton;
+      return null;
+    },
+  } as unknown as HTMLElement;
+  Object.defineProperty(panel.container, "innerHTML", {
+    set(_value: string) { setActiveElement(null); },
+  });
+
+  setActiveElement(null);
+  await panel.model.open();
+  setActiveElement(deleteButton);
+  panel.model.deleting = true;
+  panel.render();
+  assert.equal(globalThis.document.activeElement, rescanButton);
 });

@@ -751,9 +751,15 @@ providers:
 
 func TestSessionPrefixRejectsTargetSyntax(t *testing.T) {
 	validEnv(t)
-	t.Setenv("NOISEDECK_TMUX_SESSION_PREFIX", "ac:")
-	if _, err := Load(""); err == nil {
-		t.Fatal("prefix containing ':' must be rejected — it is tmux target syntax")
+	for _, prefix := range []string{"ac:", "ac.", "ac$", "ac%", "ac@", "ac=", "ac{", "ac}", "ac ", "ac\t", "ac\n", strings.Repeat("a", 158), strings.Repeat("a", 193)} {
+		t.Setenv("NOISEDECK_TMUX_SESSION_PREFIX", prefix)
+		if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "tmux.session_prefix") {
+			t.Fatalf("invalid prefix %q must be rejected at config load, got: %v", prefix, err)
+		}
+	}
+	t.Setenv("NOISEDECK_TMUX_SESSION_PREFIX", strings.Repeat("a", 157))
+	if _, err := Load(""); err != nil {
+		t.Fatalf("157-byte prefix with a 43-byte generated suffix must remain valid, got: %v", err)
 	}
 }
 

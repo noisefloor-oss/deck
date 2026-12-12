@@ -64,6 +64,8 @@ const PROBES = [
   "rename-repaint-probe.mjs",
   "empty-pane-probe.mjs",
   "sidebar-idle-probe.mjs",
+  "sidebar-interaction-probe.mjs",
+  "sidebar-layout-restore-probe.mjs",
   "chats-panel-probe.mjs",
   "assets-panel-probe.mjs",
   "assets-news-probe.mjs",

@@ -52,6 +52,9 @@ const (
 	// because telling a user another browser has control when none
 	// does is simply false.
 	CodeLeaseExpired = "lease_expired"
+	// CodeLeaseLost means the lease row was invalidated without another
+	// controller taking the session, so the browser may reclaim it.
+	CodeLeaseLost    = "lease_lost"
 	CodeSlowConsumer = "slow_consumer"
 	CodeAttachFailed = "attach_failed"
 	CodeBadFrame     = "bad_frame"

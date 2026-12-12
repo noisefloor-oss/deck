@@ -14,9 +14,9 @@ func TestDockerfileInstallsPinnedDevinCLI(t *testing.T) {
 	}
 	body := string(raw)
 	for _, required := range []string{
-		"ARG DEVIN_VERSION=3000.16.16",
-		"ARG DEVIN_SHA256_AMD64=1cb9f1395caa1b430154fd8c9420d1f174d5b6a4fa211f472a4bfe957bc84c45",
-		"ARG DEVIN_SHA256_ARM64=bfec88bd4d63fc91531b56f18567d07bf6553e57685b24ee26a48457e0040939",
+		"ARG DEVIN_VERSION=3000.17.16",
+		"ARG DEVIN_SHA256_AMD64=5cba0c2d804949ef864fc6933efd61fddfd0b413fbc4d66e8c9a966895f6b9f1",
+		"ARG DEVIN_SHA256_ARM64=1e79ca5f3ecb7d122c701d26d5dfd61fa43d1d5e831e83c6726c5e2a0f997cde",
 		"https://static.devin.ai/cli/${DEVIN_VERSION}/devin-${DEVIN_VERSION}-${devin_arch}-unknown-linux.tar.gz",
 		`echo "${devin_sha256}  /tmp/devin.tar.gz" | sha256sum -c -`,
 		`tar --no-same-owner -xzf /tmp/devin.tar.gz`,

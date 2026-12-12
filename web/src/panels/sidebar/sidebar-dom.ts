@@ -319,6 +319,7 @@ export class Sidebar {
   // layout caches the last loaded document so a save can preserve fields the
   // sidebar does not manage (session order) while rewriting the ones it does.
   private layout: SidebarLayout | null = null;
+  private layoutResolved = false;
   // layoutApplied ensures the saved arrangement is applied exactly once,
   // when projects are first known, even if the layout document resolves before
   // the project list does.
@@ -358,6 +359,7 @@ export class Sidebar {
   // a DOM compare never sees a patched spinner as unchanged and would
   // rewrite it — and drop the render cache — on every age tick.
   private sessionMetaWritten = new Map<string, string>();
+  private projectLayoutAnimations = new Map<string, Animation>();
 
   private sidebarSize: SidebarSize | null = null;
 
@@ -843,9 +845,13 @@ export class Sidebar {
       const layout = await this.model.api.getLayout();
       if (this.disposed) return;
       this.layout = layout;
+      this.layoutResolved = true;
       this.maybeApplyLayout();
+      this.render();
     } catch {
-      // The default arrangement is already rendered; nothing to recover.
+      if (this.disposed) return;
+      this.layoutResolved = true;
+      this.render();
     }
   }
 
@@ -854,7 +860,7 @@ export class Sidebar {
   // gesture made while the document is in flight wins because expansionTouched
   // and projectOrder stay set.
   private maybeApplyLayout(): void {
-    if (this.layoutApplied || this.disposed || this.layout === null) return;
+    if (!this.layoutResolved || this.layoutApplied || this.disposed || this.layout === null) return;
     if (this.model.groups.length === 0) return;
     this.layoutApplied = true;
     this.applyLayout(this.layout);
@@ -923,6 +929,8 @@ export class Sidebar {
 
   dispose(): void {
     this.disposed = true;
+    for (const animation of this.projectLayoutAnimations.values()) animation.cancel();
+    this.projectLayoutAnimations.clear();
     this.sidebarSize?.dispose();
     ++this.githubReadGeneration;
     this.githubRepositories?.close();
@@ -1106,6 +1114,38 @@ export class Sidebar {
     return null;
   }
 
+  private projectRowRects(): ReadonlyMap<string, number> {
+    const rows = new Map<string, number>();
+    for (const row of this.container.querySelectorAll<HTMLElement>("[data-project]")) {
+      const id = row.getAttribute("data-project");
+      if (id !== null) rows.set(id, row.getBoundingClientRect().y);
+    }
+    return rows;
+  }
+
+  // Commit new geometry immediately, then move existing rows from their old
+  // screen positions to the new ones so a refresh cannot teleport them.
+  private animateProjectRows(previous: ReadonlyMap<string, number>): void {
+    if (typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const animation of this.projectLayoutAnimations.values()) animation.cancel();
+    this.projectLayoutAnimations.clear();
+    for (const row of this.container.querySelectorAll<HTMLElement>("[data-project]")) {
+      const id = row.getAttribute("data-project");
+      const before = id === null ? undefined : previous.get(id);
+      if (id === null || before === undefined || typeof row.animate !== "function") continue;
+      const delta = before - row.getBoundingClientRect().y;
+      if (delta === 0) continue;
+      const animation = row.animate([
+        { transform: `translateY(${delta}px)` },
+        { transform: "translateY(0)" },
+      ], { duration: 140, easing: "ease-out" });
+      this.projectLayoutAnimations.set(id, animation);
+      void animation.finished.then(() => {
+        if (this.projectLayoutAnimations.get(id) === animation) this.projectLayoutAnimations.delete(id);
+      }, () => {});
+    }
+  }
+
   render(): void {
     if (this.disposed) return;
     this.maybeApplyLayout();
@@ -1142,10 +1182,12 @@ export class Sidebar {
     // Until the first read answers, an empty rail is not an empty
     // registry: flat bands at row height
     // hold the list's shape so nothing jumps when the rows arrive.
-    const unanswered = noProjects && m.listState === "loading";
-    const listRows = noProjects && !importing
-      ? (m.registryReadOk ? newProjectRowHtml() : unanswered ? loadingBandsHtml() : "")
-      : this.listRowsHtml(filtered);
+    const unanswered = !this.layoutResolved || (noProjects && m.listState === "loading");
+    const listRows = !this.layoutResolved
+      ? loadingBandsHtml()
+      : noProjects && !importing
+        ? (m.registryReadOk ? newProjectRowHtml() : unanswered ? loadingBandsHtml() : "")
+        : this.listRowsHtml(filtered);
     // A stale list — the previous visit's cache, or the last served rows
     // outliving a failed read — draws dimmed and inert: visible so
     // the user sees nothing was lost, dead so nothing on it claims to
@@ -1202,10 +1244,12 @@ export class Sidebar {
     // A frame with no modals region hosts the dialog in the container, so
     // the replacement blurs its field before refreshModals can read it.
     const modalFocus = this.modalFocus();
+    const previousRows = this.projectRowRects();
     this.modalTeardown = true;
     this.replaceRailMarkup(this.container, markup);
     this.modalTeardown = false;
     this.bind();
+    this.animateProjectRows(previousRows);
     // The markup above rebuilt the header that carries the Projects
     // trigger, so an open header menu is now pinned to a detached node.
     // Close it and hand focus to the replacement trigger; leaving it
@@ -1367,6 +1411,10 @@ export class Sidebar {
   // search field or the surrounding chrome, so typing keeps focus and the
   // caret exactly where the user left them.
   private renderProjectList(): void {
+    if (!this.layoutResolved) {
+      this.render();
+      return;
+    }
     this.maybeApplyLayout();
     // This partial redraw owns the list rows only; the no-project rail
     // also removes the Projects header, which lives outside the list, so
@@ -1390,6 +1438,7 @@ export class Sidebar {
     // render() does, or entries for dropped sessions linger until one.
     this.sessionMetaWritten.clear();
     const hadFocus = this.listHadFocus;
+    const previousRows = this.projectRowRects();
     this.replaceRailMarkup(list, this.listRowsHtml(this.filteredGroups()));
     // This write repaints list rows without staging the chrome around
     // them, so the container now matches no single render's output; drop
@@ -1397,6 +1446,7 @@ export class Sidebar {
     // rows only this method repainted.
     this.renderedMarkup = null;
     this.bindGroups();
+    this.animateProjectRows(previousRows);
     this.initListFocus();
     this.updateListTabIndexes();
     this.listHadFocus = hadFocus;

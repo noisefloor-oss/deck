@@ -20,6 +20,7 @@ func TestUbuntuMirrorPreservesArchivePolicy(t *testing.T) {
 		"sources.list":                  "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main\n",
 		"sources.list.d/ubuntu.sources": "Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu/ https://security.ubuntu.com/ubuntu/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
 		"sources.list.d/ports.list":     "deb http://ports.ubuntu.com/ubuntu-ports noble main restricted\n",
+		"sources.list.d/ports.sources":  "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
 		"sources.list.d/other.list":     "deb https://deb.nodesource.com/node_24.x nodistro main\ndeb http://archive.ubuntu.com/ubuntu-other noble main\n",
 	}
 	for name, content := range fixtures {
@@ -44,6 +45,32 @@ func TestUbuntuMirrorPreservesArchivePolicy(t *testing.T) {
 			}
 			if string(got) != want {
 				t.Errorf("%s: got %q, want %q", name, got, want)
+			}
+		}
+	}
+	configured := make(map[string]string, len(fixtures))
+	for name := range fixtures {
+		got, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		configured[name] = string(got)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if out, err := exec.Command("sh", "ubuntu-mirror.sh", root, "ports").CombinedOutput(); err != nil {
+			t.Fatalf("fall back to Ubuntu ports: %v: %s", err, out)
+		}
+		for name, mirrored := range configured {
+			got, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mirrored
+			if name == "sources.list.d/ports.list" || name == "sources.list.d/ports.sources" {
+				want = strings.ReplaceAll(fixtures[name], "http://ports.ubuntu.com", "https://ports.ubuntu.com")
+			}
+			if string(got) != want {
+				t.Errorf("%s after ports fallback: got %q, want %q", name, got, want)
 			}
 		}
 	}

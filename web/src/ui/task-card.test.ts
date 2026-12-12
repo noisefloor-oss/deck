@@ -2,31 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  TASK_POPOVER_CLASS,
-  taskCardPopoverHtml,
   taskDependenciesHtml,
+  taskRefHint,
 } from "./task-card.ts";
 
-test("task previews use shared semantic theme tokens", () => {
-  for (const token of [
-    "border-border-strong",
-    "bg-surface-card",
-    "text-left",
-  ]) {
-    assert.ok(TASK_POPOVER_CLASS.includes(token), `${token} missing`);
-  }
-  const html = taskCardPopoverHtml({
+test("a task reference explains itself in the info bar", () => {
+  assert.equal(taskRefHint({
     id: "203",
     title: "Theme-correct preview",
     status: "in-progress",
     priority: "high",
     dependencies: ["200"],
-  }, new Set(["200"]));
-  assert.match(html, /text-text-primary/);
-  assert.match(html, /text-text-tertiary/);
-  assert.match(html, /bg-error/);
-  assert.match(html, /bg-accent/);
-  assert.match(html, /class="[^"]*priority-label[^"]*">high</, "the priority label is uppercased by CSS, stays lowercase in the markup, and uses the normal line box");
+  }), "Task 203: Theme-correct preview · In progress · high priority");
 });
 
 test("each resolvable dependency is an independent task reference", () => {

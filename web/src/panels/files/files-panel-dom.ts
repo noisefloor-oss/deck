@@ -339,7 +339,7 @@ export class FilesPanel {
     const rootLabelText = escapeHtml(m.rootLabel());
     const rootLabel = this.crumbRootLabel ? rootLabelText : "";
     const root = `<button type="button" data-files-crumb-depth="-1" data-focus-key="crumb:root"
-      title="${rootLabelText}" aria-label="${rootLabelText}" ${m.dir === "" ? 'aria-current="location"' : ""}
+      aria-label="${rootLabelText}" ${m.dir === "" ? 'aria-current="location"' : ""}
       data-hint="${hints.CLICK_PROJECT_NAME_ROOT}"
       class="crumb-item ${rootLabel === "" ? "crumb-root-icon" : ""}">
       <span class="inline-flex h-[1.55em] items-center gap-[6px]">${lucideIcon("house", 14)}${rootLabel === "" ? "" : `<span class="crumb-label min-w-0 truncate">${rootLabel}</span>`}</span>

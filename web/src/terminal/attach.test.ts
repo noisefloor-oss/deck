@@ -487,3 +487,30 @@ test("trackWrite wraps any mount write and sendTracked delegates to it", (t) => 
     assert.deepEqual(outcomes, ["paste:sent", "input:sent"]);
   });
 });
+
+test("lease_lost is forwarded only for the current attachment", (t) => {
+  withLocation(() => {
+    const losses: string[] = [];
+    const transports: FakeTransport[] = [];
+    const term = new AgentTerminal(
+      {} as HTMLElement,
+      { onLeaseLost: (message: string) => losses.push(message) },
+      {
+        controllerID: "test-controller",
+        transportFactory: () => {
+          const transport = new FakeTransport();
+          transports.push(transport);
+          return transport;
+        },
+        mountTerminal: () => fakeMount({ fontSizes: [] }),
+      },
+    );
+    t.after(() => term.dispose());
+    term.attach("session-1");
+    term.attach("session-2");
+    transports[0]!.deliver(`{"type":"error","code":"lease_lost","message":"stale"}`);
+    assert.deepEqual(losses, []);
+    transports[1]!.deliver(`{"type":"error","code":"lease_lost","message":"recovered"}`);
+    assert.deepEqual(losses, ["recovered"]);
+  });
+});

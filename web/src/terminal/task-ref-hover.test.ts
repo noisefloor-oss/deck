@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 
-import { TaskRefHover, type HoverTimer } from "./task-ref-hover.ts";
+import { TaskRefHover } from "./task-ref-hover.ts";
 import type { TmTask } from "../api/tasks.ts";
 
 interface FakeCell {
@@ -78,53 +78,6 @@ class FakeTerminal {
   }
 }
 
-interface FakePopover {
-  style: { left: string; top: string };
-  innerHTML: string;
-  className: string;
-  offsetWidth: number;
-  offsetHeight: number;
-  attributes: Record<string, string>;
-  removed: boolean;
-  setAttribute(name: string, value: string): void;
-  addEventListener(name: string, listener: (event: unknown) => void): void;
-  querySelectorAll(): HTMLElement[];
-  remove(): void;
-}
-
-class FakeContainer {
-  children: FakePopover[] = [];
-  rect = { left: 0, top: 0, width: 800, height: 400 };
-  appendChild(el: FakePopover): void { this.children.push(el); }
-  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
-    return this.rect;
-  }
-  asContainer(): HTMLElement {
-    return this as unknown as HTMLElement;
-  }
-  top(): FakePopover | null {
-    return this.children.length > 0 ? this.children[this.children.length - 1]! : null;
-  }
-}
-
-function fakeTimer(): HoverTimer & { fire(): boolean; pending(): number } {
-  let next = 1;
-  const jobs = new Map<number, () => void>();
-  return {
-    set(fn) { const id = next++; jobs.set(id, fn); return id; },
-    clear(id) { jobs.delete(id); },
-    pending: () => jobs.size,
-    fire() {
-      const first = jobs.entries().next();
-      if (first.done) return false;
-      const [id, fn] = first.value;
-      jobs.delete(id);
-      fn();
-      return true;
-    },
-  };
-}
-
 const sampleTags: [string, TmTask[]][] = [
   ["master", [
     { id: "126", title: "hover card task", status: "in-progress", priority: "high" },
@@ -134,36 +87,16 @@ const sampleTags: [string, TmTask[]][] = [
 
 function makeHover(opts: {
   term: FakeTerminal;
-  container?: FakeContainer;
   tags?: [string, TmTask[]][];
-  timer?: ReturnType<typeof fakeTimer>;
-}): { hover: TaskRefHover; term: FakeTerminal; container: FakeContainer; timer: ReturnType<typeof fakeTimer>; created: FakePopover[] } {
-  const container = opts.container ?? new FakeContainer();
-  const timer = opts.timer ?? fakeTimer();
-  const created: FakePopover[] = [];
+  hints?: Array<string | null>;
+}): { hover: TaskRefHover; term: FakeTerminal; hints: Array<string | null> } {
+  const hints = opts.hints ?? [];
   const tags = opts.tags ?? sampleTags;
-  const hover = new TaskRefHover(opts.term.asTerminal(), container.asContainer(), {
+  const hover = new TaskRefHover(opts.term.asTerminal(), {
     getTags: () => tags,
-    timer,
-    createPopover: () => {
-      const el: FakePopover = {
-        style: { left: "", top: "" },
-        innerHTML: "",
-        className: "",
-        offsetWidth: 240,
-        offsetHeight: 80,
-        attributes: {},
-        removed: false,
-        setAttribute(name, value) { this.attributes[name] = value; },
-        addEventListener() {},
-        querySelectorAll() { return []; },
-        remove() { this.removed = true; },
-      };
-      created.push(el);
-      return el as unknown as HTMLElement;
-    },
+    onHint: (hint) => hints.push(hint),
   });
-  return { hover, term: opts.term, container, timer, created };
+  return { hover, term: opts.term, hints };
 }
 
 function linksFor(term: FakeTerminal, lineNumber: number): ILink[] | undefined {
@@ -299,192 +232,60 @@ test("a bare '#126' is not linkified in the terminal", () => {
   hover.dispose();
 });
 
-function hoverEvent(x: number, y: number): MouseEvent {
-  return { clientX: x, clientY: y } as unknown as MouseEvent;
-}
-
-function hoverLink(link: ILink, x: number, y: number): void {
-  link.hover?.(hoverEvent(x, y), link.text);
-}
-function leaveLink(link: ILink): void {
-  link.leave?.(hoverEvent(0, 0), link.text);
-}
-
-test("hover is debounced: no popover until the timer fires", () => {
+test("hover and activation publish the task summary to the info bar", () => {
   const term = new FakeTerminal();
   term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const links = linksFor(term, 1)!;
-  hoverLink(links[0]!, 100, 50);
-  assert.equal(container.children.length, 0, "nothing shown before the debounce");
-  assert.equal(timer.pending(), 1, "a show is scheduled");
-  timer.fire();
-  assert.equal(container.children.length, 1, "the popover is shown after the debounce");
-  assert.equal(container.top()!.attributes["data-task-ref-popover"], "");
-  assert.equal(container.top()!.attributes.role, "region");
-  assert.equal(container.top()!.attributes["aria-label"], "Task 126 preview");
+  const { hover, hints } = makeHover({ term });
+  const link = linksFor(term, 1)![0]!;
+  link.hover?.({} as MouseEvent, link.text);
+  assert.equal(hints.at(-1), "Task 126: hover card task · In progress · high priority");
+  link.leave?.({} as MouseEvent, link.text);
+  assert.equal(hints.at(-1), null);
+  link.activate({} as MouseEvent, link.text);
+  assert.equal(hints.at(-1), "Task 126: hover card task · In progress · high priority");
   hover.dispose();
 });
 
-test("the popover renders the resolved task's card content", () => {
+test("terminal scroll and resize clear the task summary", () => {
   const term = new FakeTerminal();
   term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
+  const { hover, hints } = makeHover({ term });
   const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const html = container.top()!.innerHTML;
-  assert.ok(html.includes("hover card task"), "the task title is rendered");
-  assert.ok(html.includes("126"), "the task id is rendered");
-  hover.dispose();
-});
-
-test("leave replaces a pending show with a bounded dismiss delay", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  assert.equal(timer.pending(), 1);
-  leaveLink(link);
-  assert.equal(timer.pending(), 1, "the debounce became a dismiss delay");
-  timer.fire();
-  assert.equal(container.children.length, 0, "nothing is shown");
-  hover.dispose();
-});
-
-test("leave removes an already-visible popover after the transfer delay", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const visible = container.top()!;
-  leaveLink(link);
-  assert.equal(visible.removed, false, "the preview stays available for pointer transfer");
-  timer.fire();
-  assert.equal(visible.removed, true, "the popover element was removed");
-  hover.dispose();
-});
-
-test("activate is a no-op: clicking a reference does nothing", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  assert.equal(typeof link.activate, "function");
-  assert.doesNotThrow(() => link.activate(hoverEvent(0, 0), "task-126"));
-  hover.dispose();
-});
-
-test("terminal scroll dismisses a visible popover and cancels the debounce", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const visible = container.top()!;
-  hoverLink(link, 110, 60);
+  link.hover?.({} as MouseEvent, link.text);
   term.emitScroll();
-  assert.equal(visible.removed, true, "the visible popover was removed");
-  assert.equal(timer.pending(), 0, "the pending show was canceled");
-  hover.dispose();
-});
-
-test("terminal resize/reflow dismisses a visible popover", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const visible = container.top()!;
+  assert.equal(hints.at(-1), null);
+  link.hover?.({} as MouseEvent, link.text);
   term.emitResize();
-  assert.equal(visible.removed, true, "reflow dismisses the popover");
+  assert.equal(hints.at(-1), null);
   hover.dispose();
 });
 
-test("new output (workspace dismiss) cancels a pending show and removes the popover", () => {
+test("dispose clears the summary and provider registration", () => {
   const term = new FakeTerminal();
   term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const visible = container.top()!;
-  hoverLink(link, 120, 70);
-  hover.dismiss();
-  assert.equal(visible.removed, true);
-  assert.equal(timer.pending(), 0);
+  const { hover, hints } = makeHover({ term });
+  linksFor(term, 1)![0]!.hover?.({} as MouseEvent, "task-126");
   hover.dispose();
+  assert.equal(hints.at(-1), null);
+  assert.equal(term.linkProviderDisposed, true);
+  assert.equal(term.scrollListeners.length, 0);
+  assert.equal(term.resizeListeners.length, 0);
+  assert.equal(linksFor(term, 1), undefined);
 });
 
-test("dispose removes the popover, cancels the debounce, and drops the provider registration", () => {
+test("hint resolution uses the current task cache", () => {
   const term = new FakeTerminal();
   term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const visible = container.top()!;
-  hover.dispose();
-  assert.equal(visible.removed, true, "popover removed on dispose");
-  assert.equal(term.linkProviderDisposed, true, "link provider disposed");
-  assert.equal(timer.pending(), 0, "no pending work");
-});
-
-test("after dispose, provideLinks fails closed", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover } = makeHover({ term });
-  hover.dispose();
-  let out: ILink[] | undefined = ["sentinel" as unknown as ILink];
-  term.provider!.provideLinks(1, (l) => { out = l; });
-  assert.equal(out, undefined, "a disposed controller resolves no links");
-});
-
-test("a delayed debounce from the previous project cannot show its card", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  assert.equal(timer.pending(), 1);
-  hover.dispose();
-  timer.fire();
-  assert.equal(container.children.length, 0, "no popover from a disposed controller");
-});
-
-test("show re-resolves against the current cache and fails closed if the id left it", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  let tags: [string, TmTask[]][] = [["master", [{ id: "126", title: "was here", status: "pending" }]]];
-  const container = new FakeContainer();
-  const timer = fakeTimer();
-  const created: FakePopover[] = [];
-  const hover = new TaskRefHover(term.asTerminal(), container.asContainer(), {
+  let tags: [string, TmTask[]][] = [["master", [{ id: "126", title: "current title", status: "pending" }]]];
+  const hints: Array<string | null> = [];
+  const hover = new TaskRefHover(term.asTerminal(), {
     getTags: () => tags,
-    timer,
-    createPopover: () => {
-      const el: FakePopover = {
-        style: { left: "", top: "" }, innerHTML: "", className: "", offsetWidth: 240, offsetHeight: 80,
-        attributes: {}, removed: false,
-        setAttribute(name, value) { this.attributes[name] = value; },
-        addEventListener() {},
-        querySelectorAll() { return []; },
-        remove() { this.removed = true; },
-      };
-      created.push(el);
-      return el as unknown as HTMLElement;
-    },
+    onHint: (hint) => hints.push(hint),
   });
   const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  tags = [["master", [{ id: "200", title: "different", status: "pending" }]]];
-  timer.fire();
-  assert.equal(container.children.length, 0, "no card for an id that left the cache");
+  tags = [["master", []]];
+  link.hover?.({} as MouseEvent, link.text);
+  assert.equal(hints.at(-1), null);
   hover.dispose();
 });
 
@@ -492,50 +293,12 @@ test("a cache refresh that adds an id makes it resolvable on the next call", () 
   const term = new FakeTerminal();
   term.lines.set(0, "Task 300");
   let tags: [string, TmTask[]][] = [["master", []]];
-  const container = new FakeContainer();
-  const timer = fakeTimer();
-  const hover = new TaskRefHover(term.asTerminal(), container.asContainer(), {
+  const hover = new TaskRefHover(term.asTerminal(), {
     getTags: () => tags,
-    timer,
-    createPopover: () => {
-      const el: FakePopover = {
-        style: { left: "", top: "" }, innerHTML: "", className: "", offsetWidth: 240, offsetHeight: 80,
-        attributes: {}, removed: false,
-        setAttribute(name, value) { this.attributes[name] = value; },
-        addEventListener() {},
-        querySelectorAll() { return []; },
-        remove() { this.removed = true; },
-      };
-      return el as unknown as HTMLElement;
-    },
+    onHint: () => {},
   });
-  assert.equal(linksFor(term, 1), undefined, "unknown before refresh");
-  tags = [["master", [{ id: "300", title: "newly cached", status: "pending" }]]];
-  const links = linksFor(term, 1);
-  assert.ok(links !== undefined && links.length === 1, "resolvable after refresh");
+  assert.equal(linksFor(term, 1), undefined);
+  tags = [["master", [{ id: "300", title: "new task", status: "pending" }]]];
+  assert.equal(linksFor(term, 1)?.length, 1);
   hover.dispose();
-});
-
-test("a dependency-free popover remains a labelled preview region", () => {
-  const term = new FakeTerminal();
-  term.lines.set(0, "Task 126");
-  const { hover, timer, container } = makeHover({ term });
-  const link = linksFor(term, 1)![0]!;
-  hoverLink(link, 100, 50);
-  timer.fire();
-  const popover = container.top()!;
-  assert.ok(!popover.className.includes("pointer-events-none"), "dependency references can receive input");
-  assert.equal(popover.attributes.role, "region");
-  assert.ok(!popover.innerHTML.includes("tabindex"), "no focusable element inside the popover");
-  hover.dispose();
-});
-
-test("the controller adds no keyboard listener to the terminal or container", () => {
-  const term = new FakeTerminal();
-  const { hover } = makeHover({ term });
-  assert.equal(term.scrollListeners.length, 1);
-  assert.equal(term.resizeListeners.length, 1);
-  hover.dispose();
-  assert.equal(term.scrollListeners.length, 0, "scroll subscription cleaned up");
-  assert.equal(term.resizeListeners.length, 0, "resize subscription cleaned up");
 });

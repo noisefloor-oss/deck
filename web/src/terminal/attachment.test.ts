@@ -82,6 +82,7 @@ function attachedPair(t: TestContext) {
     onAttached: () => record("attached")("attached"),
     onTakeoverRequired: record("takeover"),
     onFenced: record("fenced"),
+    onLeaseLost: record("leaseLost"),
     onDropped: record("dropped"),
     onScrollStatus: record("scrollStatus"),
     onError: record("error"),
@@ -175,6 +176,14 @@ test("fenced closes the attachment", (t) => {
   transport.deliver(`{"type":"attached","token":42,"generation":1}`);
   transport.deliver(`{"type":"error","code":"fenced","message":"superseded"}`);
   assert.deepEqual(calls.fenced, ["superseded"]);
+  assert.equal(transport.closed, true);
+});
+
+test("lease_lost closes the attachment for a reclaimable recovery", (t) => {
+  const { transport, calls } = attachedPair(t);
+  transport.deliver(`{"type":"attached","token":42,"generation":1}`);
+  transport.deliver(`{"type":"error","code":"lease_lost","message":"recovered"}`);
+  assert.deepEqual(calls.leaseLost, ["recovered"]);
   assert.equal(transport.closed, true);
 });
 

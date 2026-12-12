@@ -1360,11 +1360,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### github.com/gorilla/websocket
 
-Version: `v1.5.3`
+Version: `v1.5.4-0.20240701034025-d67f41855da4`
 
 SPDX: `BSD-2-Clause`
 
-[Source](https://proxy.golang.org/github.com/gorilla/websocket/@v/v1.5.3.zip)
+[Source](https://proxy.golang.org/github.com/gorilla/websocket/@v/v1.5.4-0.20240701034025-d67f41855da4.zip)
 
 Copyright notices:
 
@@ -1690,11 +1690,11 @@ SOFTWARE.
 
 ### golang.org/x/crypto
 
-Version: `v0.59.0`
+Version: `v0.60.0`
 
 SPDX: `BSD-3-Clause`
 
-[Source](https://proxy.golang.org/golang.org/x/crypto/@v/v0.59.0.zip)
+[Source](https://proxy.golang.org/golang.org/x/crypto/@v/v0.60.0.zip)
 
 Copyright notices:
 
@@ -1745,17 +1745,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/net
 
-Version: `v0.62.0`
+Version: `v0.64.0`
 
 SPDX: `BSD-3-Clause`
 
-[Source](https://proxy.golang.org/golang.org/x/net/@v/v0.62.0.zip)
+[Source](https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.zip)
 
 Copyright notices:
 
 ```text
 Copyright 2009 The Go Authors.
+Copyright 2011 The Go Authors. All rights reserved.
 Copyright 2012 The Go Authors. All rights reserved.
+Copyright 2018 The Go Authors. All rights reserved.
+Copyright 2019 The Go Authors. All rights reserved.
 ```
 
 `LICENSE`:

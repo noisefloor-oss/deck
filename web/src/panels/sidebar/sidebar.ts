@@ -114,11 +114,13 @@ export function sessionMetaHtml(session: SessionSummary, streaming: boolean, cha
     : "";
   // The chat button sits ahead of the tick or spinner: an 11px
   // message-square, tertiary while the chat is live, accent while it holds
-  // messages the user has not seen. No count.
+  // messages the user has not seen. No count. Its 28px hit area is centered
+  // inside a 16px slot; in flow it would grow marked rows to 40px when the
+  // asynchronous chat index arrives and shift every row below them.
   const mark = chat === null
     ? ""
-    : `<button type="button" data-meta-chat="${chat}" aria-label="${chat === "unseen" ? "Open chats with unseen messages" : "Open chats"}" data-hint="${hints.WATCH_CHATS}"
-      class="mr-1.5 flex h-7 w-[11px] flex-none items-center justify-center ${chat === "unseen" ? "text-accent" : "text-text-tertiary"} hover:text-text-primary">${lucideIcon("message-square", 11)}</button>`;
+    : `<span class="relative mr-1.5 flex h-4 w-[11px] flex-none items-center justify-center"><button type="button" data-meta-chat="${chat}" aria-label="${chat === "unseen" ? "Open chats with unseen messages" : "Open chats"}" data-hint="${hints.WATCH_CHATS}"
+      class="absolute inset-x-0 top-1/2 flex h-7 -translate-y-1/2 items-center justify-center ${chat === "unseen" ? "text-accent" : "text-text-tertiary"} hover:text-text-primary">${lucideIcon("message-square", 11)}</button></span>`;
   const tick = sessionRowMetaHtml(session);
   const trailing = `${spinner}${spinning && tick !== "" ? `<span data-meta-tick class="hidden">${tick}</span>` : tick}`;
   // With a mark in the row, the tick and the spinner share one fixed

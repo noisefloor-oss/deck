@@ -76,10 +76,10 @@ func TestHostedCIRouting(t *testing.T) {
 		t.Fatal("private fork code must not enter the scope; the aggregate must always run and fail when scope is skipped")
 	}
 	for _, expected := range []string{
-		"deck-go-${{ runner.arch }}-1.26.11-",
-		"deck-browser-go-${{ runner.arch }}-1.26.11-",
+		"deck-go-${{ runner.arch }}-1.26.12-",
+		"deck-browser-go-${{ runner.arch }}-1.26.12-",
 		"playwright-chromium-${{ runner.arch }}-",
-		"-go-1.26.11-${{ runner.arch }}",
+		"-go-1.26.12-${{ runner.arch }}",
 		"-linux-${{ runner.arch }}",
 	} {
 		if !strings.Contains(string(raw), expected) {

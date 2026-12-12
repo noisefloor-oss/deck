@@ -14,6 +14,7 @@
 // NOISE_BROWSER_WS, or a local one (see tools/browser.mjs).
 import assert from "node:assert/strict";
 import { assertFontVoice } from "./font-assertions.mjs";
+import { accessibleDescription } from "./accessibility.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -1683,80 +1684,31 @@ try {
   await page.waitForTimeout(400);
   assert.equal(await page.locator("[data-task-ref-popover]").count(), 0);
   assert.equal(await taskReference.getAttribute("aria-describedby"), null);
+  const taskSummary = "Task 1: Initialize the workspace frame · Done · high priority";
+  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
   await taskReference.hover();
-  const taskTooltip = page.locator("[data-task-ref-popover]");
-  await taskTooltip.waitFor();
-  await taskTooltip.getByText("Initialize the workspace frame").waitFor();
-  assert.equal(await page.locator("[data-task-ref-popover]").count(), 1, "one bounded preview is open");
-  const dependencyTwo = taskTooltip.locator('[data-task-ref="2"]');
-  assert.equal(await dependencyTwo.getAttribute("aria-label"), "Task 2");
-  await dependencyTwo.focus();
-  await taskTooltip.getByText("Wire the provider descriptor").waitFor();
-  assert.equal(await page.locator("[data-task-ref-popover]").count(), 1, "dependency focus replaces rather than nests");
-  assert.equal(await taskTooltip.locator('[data-task-ref="1"]').count(), 1, "the cycle remains one bounded next hop");
-  assert.equal(await taskTooltip.locator('[data-task-ref="999"]').count(), 0, "unknown dependencies stay inert");
-  assert.match(await taskTooltip.innerText(), /999/, "the unknown dependency remains visible");
-  await taskReference.focus();
-  await taskTooltip.getByText("Initialize the workspace frame").waitFor();
-  const previewColors = (locator) => locator.evaluate((el) => {
-    const card = getComputedStyle(el);
-    const primary = getComputedStyle(el.querySelector(".text-text-primary"));
-    const metadata = getComputedStyle(el.querySelector(".text-text-tertiary"));
-    return {
-      // data-theme rides on the workspace/`<html>` scope (main.ts), never on
-      // the popover, so the resolved ramp is read from the nearest scope.
-      theme: el.closest("[data-theme]")?.getAttribute("data-theme") ?? null,
-      surface: card.backgroundColor,
-      border: card.borderColor,
-      primary: primary.color,
-      metadata: metadata.color,
-    };
-  });
-  const semanticPreviewColors = (theme) => page.evaluate((activeTheme) => {
-    const probe = document.createElement("div");
-    probe.setAttribute("data-theme", activeTheme);
-    probe.className = "border border-border-strong bg-surface-card";
-    probe.innerHTML = '<span class="text-text-primary">primary</span><span class="text-text-tertiary">metadata</span>';
-    document.body.append(probe);
-    const card = getComputedStyle(probe);
-    const primary = getComputedStyle(probe.children[0]);
-    const metadata = getComputedStyle(probe.children[1]);
-    const colors = {
-      theme: activeTheme,
-      surface: card.backgroundColor,
-      border: card.borderColor,
-      primary: primary.color,
-      metadata: metadata.color,
-    };
-    probe.remove();
-    return colors;
-  }, theme);
-  const darkPreview = await previewColors(taskTooltip);
-  assert.deepEqual(darkPreview, await semanticPreviewColors("dark"), "dark preview resolves semantic card tokens");
-  assert.equal(await dialog.locator('[data-task-ref="999"]').count(), 0);
-  assert.match(await dialog.innerText(), /Task 999/);
-  await taskReference.focus();
-  assert.equal(
-    await taskReference.getAttribute("aria-describedby"),
-    await taskTooltip.getAttribute("id"),
-  );
-  await page.setViewportSize({ width: 1390, height: 890 });
-  await taskTooltip.waitFor({ state: "detached" });
-  assert.equal(await taskReference.getAttribute("aria-describedby"), null);
-  await page.setViewportSize({ width: 1400, height: 900 });
-  // data-theme rides on <html> (main.ts), so a ramp flip belongs there,
-  // not on the workspace container (handoff §2).
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await waitFor(async () => (await infoStatus.textContent()) === taskSummary,
+    "pointer hover alone speaks through the info bar");
+  assert.equal(await infoStatus.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return document.elementFromPoint(rect.left + Math.min(20, rect.width / 2), rect.top + rect.height / 2) === element;
+  }), true, "the dialog scrim does not cover or blur the info-bar summary");
   await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
-  await taskReference.hover();
-  await taskTooltip.waitFor();
-  const lightPreview = await previewColors(taskTooltip);
-  assert.deepEqual(lightPreview, await semanticPreviewColors("light"), "light fixture resolves semantic card tokens");
-  assert.notDeepEqual(lightPreview, darkPreview, "light and dark previews resolve to distinct palettes");
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await waitFor(async () => (await infoStatus.textContent()) !== taskSummary,
+    "leaving the reference clears the pointer summary");
+  await page.keyboard.press("Shift");
+  await taskReference.focus();
+  await waitFor(async () => (await infoStatus.textContent()) === taskSummary,
+    "keyboard focus alone speaks through the info bar");
+  assert.equal(await accessibleDescription(page, '[data-task-dependencies] [data-task-ref="1"]'), taskSummary,
+    "the task summary remains in the accessibility tree without a floating preview");
+  assert.equal(await page.locator("[data-task-ref-popover]").count(), 0, "no task preview tooltip opens on hover or focus");
+  assert.equal(await page.locator("[title]").count(), 0, "the task dialog carries no native tooltip");
+  assert.equal(await taskReference.getAttribute("aria-describedby"), null, "the info bar needs no floating description");
+  assert.equal(await dialog.locator('[data-task-ref="999"]').count(), 0, "unknown dependencies stay inert");
+  assert.match(await dialog.innerText(), /Task 999/, "the unknown dependency remains visible in the detail");
   await page.setViewportSize({ width: 1390, height: 890 });
-  await taskTooltip.waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-task-ref-popover]").count(), 0, "resizing opens no task preview tooltip");
   await page.setViewportSize({ width: 1400, height: 900 });
   await dialog.getByRole("button", { name: "Close task" }).click();
   assert.equal(await dialog.count(), 0);

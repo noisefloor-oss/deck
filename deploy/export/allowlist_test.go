@@ -3,6 +3,8 @@ package exportgate
 // Each exception names one file and only the functional or immutable text it
 // needs. Prose citations stay failures, including prose in these same files.
 var allowedPrivateReferences = []exception{
+	{"web/src/app/info-bar.test.ts", `Task ` + `126`, "Synthetic terminal-link text verifies transient info-bar hints without a tooltip."},
+	{"web/src/ui/task-card.test.ts", `Task ` + `203`, "Synthetic task metadata verifies the info-bar summary without a preview tooltip."},
 	{"internal/project/repository_test.go", `"task` + `102"`, "Synthetic nested directory verifies that only immediate projects are listed."},
 	{"internal/experiment/handler_test.go", `"task ` + `295"`, "The prompt assertion checks synthetic delegated-task input."},
 	{"internal/provider/descriptor_test.go", `accept task ` + `295`, "Synthetic prompt bytes verify delegated CLI arguments."},

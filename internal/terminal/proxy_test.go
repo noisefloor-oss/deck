@@ -1424,3 +1424,20 @@ func TestScrollLimiterBoundsTheForkRate(t *testing.T) {
 		t.Fatal("reserved live token did not refill independently of movement")
 	}
 }
+
+func TestCloseFencedReportsLeaseLossAsReclaimable(t *testing.T) {
+	p := &Proxy{}
+	out := make(chan ServerFrame, 1)
+	cancelled := false
+	p.closeFenced(out, func() { cancelled = true }, zerolog.Nop(), lease.ErrNotFound)
+	frame := <-out
+	if frame.Type != TypeError || frame.Code != CodeLeaseLost {
+		t.Fatalf("invalidated lease frame = %+v, want %s", frame, CodeLeaseLost)
+	}
+	if !cancelled {
+		t.Fatal("lease-loss attachment was not closed")
+	}
+	if got := writeRejectionMessage(lease.ErrNotFound); got != "the session was recovered; you can reconnect" {
+		t.Fatalf("lease-loss input rejection = %q", got)
+	}
+}

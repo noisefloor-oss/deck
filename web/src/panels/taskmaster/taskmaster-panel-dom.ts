@@ -22,9 +22,8 @@ import { formatFileSize } from "../../lib/format.ts";
 import { lucideIcon } from "../../ui/icons.ts";
 import { renderMarkdown } from "../../ui/markdown.ts";
 import {
-  TASK_POPOVER_CLASS,
-  taskCardPopoverHtml,
   taskDependenciesHtml,
+  taskRefHint,
   TASK_REF_ATTR,
 } from "../../ui/task-card.ts";
 import { collectTaskIDs, resolveTask } from "../../ui/task-ref.ts";
@@ -42,7 +41,6 @@ import {
 // while it remains open.
 const runPollMS = 2000;
 const taskRefreshMS = 5000;
-const taskRefHoverMS = 350;
 
 export interface TaskmasterPanelTimer {
   set(callback: () => void | Promise<void>, delayMS: number): number;
@@ -107,9 +105,6 @@ export class TaskmasterPanel {
   private detailTask: TmTask | null = null;
   private detailError: string | null = null;
   private detailGeneration = 0;
-  private taskRefHoverTimer: number | null = null;
-  private taskPopover: HTMLElement | null = null;
-  private taskPopoverAnchor: HTMLElement | null = null;
   private knownTaskTags: [string, TmTask[]][] | null = null;
   private knownTaskIDs: Set<string> = new Set();
   private visualViewport: VisualViewport | null = null;
@@ -117,8 +112,6 @@ export class TaskmasterPanel {
     const next = this.isMobileLayout();
     const changed = this.mobileLayout !== undefined && next !== this.mobileLayout;
     this.mobileLayout = next;
-    this.cancelTaskHover();
-    this.hideTaskPopover();
     if (changed && next && this.searchQuery.trim() !== "") this.mobileSearchOpen = true;
     if (changed) this.render();
   };
@@ -186,8 +179,6 @@ export class TaskmasterPanel {
     this.visible = false;
     ++this.generation;
     this.stopPolling();
-    this.cancelTaskHover();
-    this.hideTaskPopover();
   }
 
   // refresh re-reads the engine task response and PRD documents, then
@@ -210,8 +201,6 @@ export class TaskmasterPanel {
     if (typeof window !== "undefined") window.removeEventListener("resize", this.onViewportResize);
     this.visualViewport?.removeEventListener("resize", this.onViewportResize);
     this.visualViewport = null;
-    this.hideTaskPopover();
-    this.cancelTaskHover();
     this.dialogFocusCleanup?.();
     this.dialogFocusCleanup = null;
     this.container.innerHTML = "";
@@ -225,8 +214,6 @@ export class TaskmasterPanel {
     const modalFocus = focusedModalControl(this.modalSlot.element);
     const m = this.model;
     if (m.state !== "ready") this.stopPolling();
-    this.hideTaskPopover();
-    this.cancelTaskHover();
     this.container.innerHTML = `
       <div class="relative flex min-h-0 flex-1 flex-col" data-tm-mobile-search-open="${this.mobileSearchOpen}">
         ${this.headerHtml()}
@@ -889,11 +876,6 @@ export class TaskmasterPanel {
     for (const span of host.querySelectorAll<HTMLElement>(`[${TASK_REF_ATTR}]`)) {
       this.bindTaskRef(span);
     }
-    host.querySelector("[role=dialog][data-phone-fullscreen]")
-      ?.addEventListener("scroll", () => {
-        this.cancelTaskHover();
-        this.hideTaskPopover();
-      });
   }
 
   private async loadTaskDetail(): Promise<void> {
@@ -929,95 +911,15 @@ export class TaskmasterPanel {
 
   private bindTaskRef(span: HTMLElement): void {
     const id = span.dataset.taskRef ?? "";
+    const task = resolveTask(id, this.model.tags);
+    if (task !== null) {
+      span.setAttribute("data-hint", taskRefHint(task));
+      span.setAttribute("aria-description", taskRefHint(task));
+    }
     span.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
     });
-    span.addEventListener("mouseenter", () => this.scheduleTaskHover(span, id));
-    span.addEventListener("focus", () => {
-      const replacingFocusedPreview = span.closest("[data-task-ref-popover]") !== null;
-      this.cancelTaskHover();
-      this.showTaskPopover(span, id);
-      if (replacingFocusedPreview) this.taskPopover?.focus({ preventScroll: true });
-    });
-    span.addEventListener("mouseleave", () => this.scheduleTaskHide());
-    span.addEventListener("blur", () => this.scheduleTaskHide());
-  }
-
-  private scheduleTaskHover(span: HTMLElement, id: string): void {
-    if (this.disposed) return;
-    this.cancelTaskHover();
-    this.taskRefHoverTimer = this.timer.set(() => {
-      this.taskRefHoverTimer = null;
-      this.showTaskPopover(span, id);
-    }, taskRefHoverMS);
-  }
-
-  private scheduleTaskHide(): void {
-    this.cancelTaskHover();
-    this.taskRefHoverTimer = this.timer.set(() => {
-      this.taskRefHoverTimer = null;
-      this.hideTaskPopover();
-    }, 100);
-  }
-
-  private showTaskPopover(anchor: HTMLElement, id: string): void {
-    if (this.disposed) return;
-    const task = resolveTask(id, this.model.tags);
-    if (task === null) {
-      this.hideTaskPopover();
-      return;
-    }
-    const rect = anchor.getBoundingClientRect();
-    this.hideTaskPopover();
-    const popover = document.createElement("div");
-    popover.id = `task-ref-popover-${id}`;
-    popover.setAttribute(TASK_REF_ATTR + "-popover", "");
-    popover.setAttribute("role", "region");
-    popover.setAttribute("aria-label", `Task ${id} preview`);
-    popover.setAttribute("tabindex", "-1");
-    popover.className = TASK_POPOVER_CLASS;
-    popover.innerHTML = taskCardPopoverHtml(task, this.resolvableTaskIDs());
-    // Fixed to the viewport so the detail dialog's overflow-y-auto cannot
-    // clip the card; positioned off the anchor's own rect.
-    popover.style.position = "fixed";
-    document.body.appendChild(popover);
-    popover.addEventListener("mouseenter", () => this.cancelTaskHover());
-    popover.addEventListener("mouseleave", () => this.scheduleTaskHide());
-    popover.addEventListener("focusin", () => this.cancelTaskHover());
-    popover.addEventListener("focusout", () => this.scheduleTaskHide());
-    for (const dependency of popover.querySelectorAll<HTMLElement>(`[${TASK_REF_ATTR}]`)) {
-      this.bindTaskRef(dependency);
-    }
-    this.taskPopover = popover;
-    this.taskPopoverAnchor = anchor;
-    anchor.setAttribute("aria-describedby", popover.id);
-    const pw = popover.offsetWidth;
-    const ph = popover.offsetHeight;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let left = rect.left;
-    if (left + pw > vw) left = Math.max(0, vw - pw);
-    let top = rect.bottom + 6;
-    if (top + ph > vh) top = Math.max(0, rect.top - ph - 6);
-    popover.style.left = `${Math.round(left)}px`;
-    popover.style.top = `${Math.round(top)}px`;
-  }
-
-  private hideTaskPopover(): void {
-    this.taskPopoverAnchor?.removeAttribute("aria-describedby");
-    this.taskPopoverAnchor = null;
-    if (this.taskPopover !== null) {
-      this.taskPopover.remove();
-      this.taskPopover = null;
-    }
-  }
-
-  private cancelTaskHover(): void {
-    if (this.taskRefHoverTimer !== null) {
-      this.timer.clear(this.taskRefHoverTimer);
-      this.taskRefHoverTimer = null;
-    }
   }
 
   // syncPolling keeps exactly one timeout while the panel is visible. A

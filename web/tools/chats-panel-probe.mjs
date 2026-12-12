@@ -77,6 +77,11 @@ try {
     "opencode-sess holds an invitation with no rows: in a live chat, nothing unseen");
   const markBox = await box(page.locator('[data-session="sess-2"] [data-meta-chat]'));
   near(markBox.width, 11, "the mark is the 11px meta glyph", 2);
+  near(markBox.height, 28, "the chat button retains its compact row hit area", 0.5);
+  const sessionRowHeights = await page.locator("[data-session]").evaluateAll((rows) => rows
+    .filter((row) => row.getBoundingClientRect().height > 0)
+    .map((row) => ({ id: row.getAttribute("data-session"), height: row.getBoundingClientRect().height })));
+  for (const row of sessionRowHeights) near(row.height, 31, `${row.id} keeps the compact session-row height with or without a chat mark`, 0.5);
   // Rows in a chat carry different ticks (15s and 12m in the fixture); the
   // marks still share one x, because the tick sits in a fixed slot.
   const otherMark = await box(page.locator('[data-session="sess-3"] [data-meta-chat]'));
@@ -333,6 +338,7 @@ try {
   const activeMark = page.locator('[data-session="sess-1"] [data-meta-chat]');
   assert.equal(await activeMark.evaluate((el) => el.tagName), "BUTTON");
   await activeMark.hover();
+  near((await box(page.locator('[data-session="sess-1"]'))).height, 31, "hover preserves the chat-marked row height", 0.5);
   assert.equal(await activeMark.evaluate((el) => getComputedStyle(el).opacity), "1", "row hover does not hide the chat button");
   assert.equal(await activeMark.evaluate((el) => getComputedStyle(el.closest("[data-session-meta]")).opacity), "1",
     "marks inserted after the row render do not inherit the tick's hover fade");
@@ -347,6 +353,7 @@ try {
   const otherSessionMark = page.locator('[data-session="sess-2"] [data-meta-chat]');
   await otherSessionMark.click();
   await page.waitForFunction(() => document.querySelector('[data-session="sess-2"]')?.getAttribute("aria-selected") === "true");
+  near((await box(page.locator('[data-session="sess-2"]'))).height, 31, "selection preserves the chat-marked row height", 0.5);
   await page.waitForFunction(() => document.querySelector("[data-info-status]")?.textContent?.startsWith("codex-sess is in a chat"));
   assert.equal(await panel.getAttribute("data-open"), "true");
   assert.match(await room.locator("[data-chats-members]").textContent() ?? "", /codex-sess/);

@@ -106,7 +106,7 @@ jobs:
           proof_root="${RUNNER_TEMP}/bwrap-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           install -d -m 0700 "${proof_root}"
           echo "BWRAP_PROOF_ROOT=${proof_root}" >>"${GITHUB_ENV}"
-          image="golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0"
+          image="golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
           : > "${proof_root}/amd64"
           # Reuse the verified source archives so the 49 MB Zig download happens once.
           for run in 1 2; do
@@ -152,7 +152,7 @@ jobs:
           if [ -z "${BWRAP_PROOF_ROOT:-}" ] || [ ! -d "${BWRAP_PROOF_ROOT}" ]; then
             exit 0
           fi
-          image="golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0"
+          image="golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
           docker run --rm --volume "${BWRAP_PROOF_ROOT}:/proof:Z" \
             "${image}" sh -c 'find /proof -mindepth 1 -delete'
           rmdir "${BWRAP_PROOF_ROOT}"
@@ -336,7 +336,7 @@ jobs:
 
       - name: Verify disposable mount access
         run: |
-          image="golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0"
+          image="golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
           docker run --rm --user 1000:1000 \
             --volume "${CI_ROOT}/projects:/workspace:Z" \
             --volume "${CI_ROOT}/gh:/home/agent/.config/gh:Z" \
@@ -497,7 +497,7 @@ jobs:
             command -v jq
             test "$(command -v go)" = /usr/local/go/bin/go
             test "$(/bin/bash -lc "command -v go")" = /usr/local/go/bin/go
-            test "$(go version | awk "{print \$3}")" = go1.26.11
+            test "$(go version | awk "{print \$3}")" = go1.26.12
             test "$(go env GOTOOLCHAIN)" = local
             test ! -w /usr/local/go/bin/go
             command -v cc

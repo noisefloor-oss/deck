@@ -1,6 +1,6 @@
 module github.com/noisefloor-oss/deck
 
-go 1.26.11
+go 1.26.12
 
 require (
 	filippo.io/age v1.3.2
@@ -13,8 +13,8 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/rs/zerolog v1.35.1
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 )

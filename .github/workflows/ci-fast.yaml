@@ -97,10 +97,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Check public archive contents and Markdown links
         run: python3 -B .github/scripts/test_metrics.py run --suite documentation --output "$RUNNER_TEMP/test-metrics/documentation.json" -- go test -count=1 ./deploy/export/
@@ -218,14 +218,17 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
 
-      # A hung apt mirror once ate the job's whole budget; the step gets its
-      # own timeout and one retry so mirror weather fails fast and recovers.
+      # A mirror can publish an index before all of its packages are available.
+      # Give the install one retry against the signed Ubuntu ports archive.
       - name: Install Playwright Chromium
         working-directory: web
         timeout-minutes: 8
         run: |
           sudo sh ../deploy/ubuntu-mirror.sh
-          pnpm exec playwright install --with-deps chromium             || pnpm exec playwright install --with-deps chromium
+          if ! pnpm exec playwright install --with-deps chromium; then
+            sudo sh ../deploy/ubuntu-mirror.sh /etc/apt ports
+            pnpm exec playwright install --with-deps chromium
+          fi
 
       - name: Run the browser probes
         if: matrix.shard == 1 || matrix.shard == 2 || matrix.shard == 3
@@ -257,9 +260,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-browser-go-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-${{ matrix.shard }}-${{ github.sha }}
+          key: deck-browser-go-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: |
-            deck-browser-go-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-${{ matrix.shard }}-
+            deck-browser-go-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-${{ matrix.shard }}-
 
       - name: Test workspace browser cryptography against the Go gateway
         if: matrix.shard == 'gateway'
@@ -310,10 +313,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Check reachable Go vulnerabilities
         run: |
@@ -325,7 +328,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/deck-lint
-          key: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-go-1.26.11-${{ runner.arch }}
+          key: golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-go-1.26.12-${{ runner.arch }}
 
       - name: Build pinned Go linter and reject new debt
         run: |
@@ -377,10 +380,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       # The tmux-backed suite is timing-sensitive against the runner image's
       # tmux, so every run installs the pinned build. The compiled binary is
@@ -469,10 +472,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Check Go formatting
         run: test -z "$(gofmt -l .)"
@@ -526,10 +529,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Run experiment packages with the unconfined flag enabled
         run: |
@@ -592,7 +595,7 @@ jobs:
           CIHEAL_READ_TOKEN: canary-not-a-read-token
           NOISE_REVIEW_PRIVATE_KEY: canary-not-a-key
           HARNESS_BUMP_TOKEN: canary-not-a-token
-          JAIL_IMAGE: golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+          JAIL_IMAGE: golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
           JAIL_MODEL: canary-model
         run: |
           export JAIL_NODE="$(dirname "$(dirname "$(command -v node)")")"
@@ -642,7 +645,7 @@ jobs:
           GH_TOKEN: canary-not-a-token
           CIHEAL_READ_TOKEN: canary-not-a-read-token
           NOISE_REVIEW_PRIVATE_KEY: canary-not-a-key
-          JAIL_IMAGE: golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+          JAIL_IMAGE: golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
           JAIL_MODEL: canary-model
         run: |
           export JAIL_NODE="$(dirname "$(dirname "$(command -v node)")")"
@@ -712,10 +715,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Install the a2a client's one dependency
         # PyNaCl on the system interpreter, as the image installs it: the
@@ -781,10 +784,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ matrix.suite }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ matrix.suite }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ matrix.suite }}-${{ hashFiles('go.sum') }}-
-            deck-go-baseline-${{ runner.arch }}-1.26.11-${{ hashFiles('go.sum') }}-
+            deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ matrix.suite }}-${{ hashFiles('go.sum') }}-
+            deck-go-baseline-${{ runner.arch }}-1.26.12-${{ hashFiles('go.sum') }}-
 
       - name: Restore cached pinned tmux
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

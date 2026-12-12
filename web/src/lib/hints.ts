@@ -6,6 +6,10 @@
 // Sidebar chrome
 export const COLLAPSE_PROJECT_SIDEBAR = "Collapse the project sidebar";
 export const EXPAND_PROJECT_SIDEBAR = "Expand the project sidebar";
+export const RESIZE_PROJECT_SIDEBAR = "Drag to resize. Use Left or Right, Home or End. Press Enter or double-click to reset.";
+export function resizePanel(name: string): string {
+  return `Resize the ${name} panel. Use Left or Right, Home or End. Press Enter or double-click to reset.`;
+}
 export const OPEN_DIRECTORY_AS_PROJECT = "A path on this machine, or a repository to clone";
 export const OPEN_PROJECTS_MENU = "Add, sort, expand or collapse projects";
 export const START_NEW_SESSION = "Start a new session";

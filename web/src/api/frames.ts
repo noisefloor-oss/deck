@@ -28,6 +28,7 @@ export const ERR = {
   leaseHeld: "lease_held",
   fenced: "fenced",
   leaseExpired: "lease_expired",
+  leaseLost: "lease_lost",
   slowConsumer: "slow_consumer",
   attachFailed: "attach_failed",
   badFrame: "bad_frame",

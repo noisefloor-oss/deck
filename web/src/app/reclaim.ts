@@ -24,6 +24,7 @@ export type ProblemKind =
   | "takeover"
   | "fenced"
   | "leaseExpired"
+  | "leaseLost"
   | "dropped"
   | "error"
   | "closed";
@@ -39,6 +40,7 @@ export function reclaimsOnFocus(kind: ProblemKind | null): boolean {
     // heartbeat is a page timer, and a hidden tab throttles it. Reclaiming
     // an idle session of your own displaces no one.
     case "leaseExpired":
+    case "leaseLost":
       return true;
     default:
       // takeover and fenced name another controller; null means the

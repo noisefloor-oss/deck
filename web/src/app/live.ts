@@ -125,7 +125,7 @@ const loadingFailedAfterMS = 10000;
 const requirementFactTimeoutMS = 8000;
 
 type AttachmentProblem = {
-  kind: "takeover" | "fenced" | "leaseExpired" | "dropped" | "error" | "closed";
+  kind: "takeover" | "fenced" | "leaseExpired" | "leaseLost" | "dropped" | "error" | "closed";
   message: string;
 };
 
@@ -1714,6 +1714,16 @@ export class LiveWorkspace {
         // window is in front now, take it straight back.
         this.maybeReclaim();
       },
+      onLeaseLost: (message) => {
+        if (!current()) return;
+        this.tutorial.suspend();
+        this.starter.suspend();
+        this.connection = "disconnected";
+        this.endConnection();
+        this.attachmentProblem = { kind: "leaseLost", message };
+        this.renderAttachmentState();
+        this.maybeReclaim();
+      },
       onDropped: (message) => {
         if (!current()) return;
         this.connection = "disconnected";
@@ -1817,8 +1827,9 @@ export class LiveWorkspace {
         terminal.mounted.setSelectText(false);
         this.paintSelectText(false);
       });
-    this.taskRefHover = new TaskRefHover(terminal.mounted.terminal, pane, {
+    this.taskRefHover = new TaskRefHover(terminal.mounted.terminal, {
       getTags: () => this.taskmasterModel?.tags ?? [],
+      onHint: (hint) => this.infoBar?.setTransientHint(hint),
     });
     terminal.attach(detail.id);
     // The pane carries the session's select-text choice across mounts, and

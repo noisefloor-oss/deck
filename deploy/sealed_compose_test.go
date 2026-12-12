@@ -304,8 +304,12 @@ func TestSealedComposeWrapperIsExecutable(t *testing.T) {
 	if err != nil {
 		t.Skipf("git unavailable: %v", err)
 	}
-	if !strings.HasPrefix(string(out), "100755") {
-		t.Fatalf("sealed-compose.sh is committed with mode %s, want 100755", strings.Fields(string(out))[0])
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		t.Skip("source archive has no Git index")
+	}
+	if fields[0] != "100755" {
+		t.Fatalf("sealed-compose.sh is committed with mode %s, want 100755", fields[0])
 	}
 }
 

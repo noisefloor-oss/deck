@@ -109,6 +109,11 @@ test("a lease that merely expired is reclaimed, unlike a fenced one", () => {
   assert.equal(decideReclaim(input({ kind: "leaseExpired" })).reconnect, true);
 });
 
+test("an invalidated lease is reclaimable when nobody took the session", () => {
+  assert.equal(reclaimsOnFocus("leaseLost"), true);
+  assert.equal(decideReclaim(input({ kind: "leaseLost" })).reconnect, true);
+});
+
 // A server that keeps refusing must surface the button rather than spin: a
 // reconnect loop against a live CLI is the worse failure.
 test("consecutive attempts are bounded, and the count carries", () => {

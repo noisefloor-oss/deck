@@ -216,7 +216,9 @@ test("a resolvable reference becomes a focusable span carrying its id", () => {
   assert.ok(html.includes("Task 126"), "the visible text survives");
   assert.ok(html.includes('tabindex="0"'), "it is keyboard reachable");
   assert.ok(html.includes('aria-label="Task 126"'));
-  assert.ok(!html.includes('role="button"'), "an informational tooltip must not imply activation");
+  assert.ok(html.includes('aria-description="Task 126"'), "the reference keeps an accessible description");
+  assert.ok(html.includes('data-hint="Task 126"'), "the info bar can explain the reference");
+  assert.ok(!html.includes('role="button"'), "an info-bar reference must not imply activation");
 });
 
 test("the task-dash form also linkifies", () => {

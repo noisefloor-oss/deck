@@ -148,10 +148,10 @@ func TestFastChecksWorkflowContract(t *testing.T) {
 		// The linter binary, the Go build/module caches, and tmux are cached
 		// so repeat runs pay neither compilation nor apt.
 		"GOLANGCI_LINT_VERSION: v2.6.2",
-		"golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-go-1.26.11-${{ runner.arch }}",
-		`deck-go-${{ runner.arch }}-1.26.11-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}`,
-		"deck-go-${{ runner.arch }}-1.26.11-",
-		"deck-go-baseline-${{ runner.arch }}-1.26.11-",
+		"golangci-lint-${{ env.GOLANGCI_LINT_VERSION }}-go-1.26.12-${{ runner.arch }}",
+		`deck-go-${{ runner.arch }}-1.26.12-${{ github.job }}-${{ hashFiles('go.sum') }}-${{ github.sha }}`,
+		"deck-go-${{ runner.arch }}-1.26.12-",
+		"deck-go-baseline-${{ runner.arch }}-1.26.12-",
 		"~/.cache/go-build",
 		"~/go/pkg/mod",
 		// The tmux-backed and timing-sensitive packages stay serialized in
@@ -429,7 +429,7 @@ func TestReleaseAcceptanceWorkflowContract(t *testing.T) {
 		"if: always()",
 		"down --volumes --remove-orphans",
 		`deploy/bwrap/build-bwrap.sh amd64 "/proof/build-${run}"`,
-		`golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0`,
+		`golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff`,
 		`for run in 1 2`,
 		`test "$(grep 'executable-sha256' "${proof_root}/amd64" | awk '{print $3}' | sort -u | awk 'END {print NR}')" = 1`,
 		`test "$(grep 'rootfs-tar-sha256' "${proof_root}/amd64" | awk '{print $3}' | sort -u | awk 'END {print NR}')" = 1`,

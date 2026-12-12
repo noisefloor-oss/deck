@@ -48,6 +48,8 @@ export interface AttachmentCallbacks {
   // with nobody having taken the session. Distinct from onFenced because
   // reclaiming an idle session of your own is safe.
   onLeaseExpired?(message: string): void;
+  // The lease was invalidated without another controller taking the session.
+  onLeaseLost?(message: string): void;
   // We were dropped for not draining: the UI may reconnect.
   onDropped?(message: string): void;
   // Any other server error.
@@ -321,6 +323,10 @@ export class AgentAttachment {
             return;
           case ERR.leaseExpired:
             this.cb.onLeaseExpired?.(frame.message ?? "session lease timed out");
+            this.dispose();
+            return;
+          case ERR.leaseLost:
+            this.cb.onLeaseLost?.(frame.message ?? "session lease invalidated");
             this.dispose();
             return;
           case ERR.slowConsumer:

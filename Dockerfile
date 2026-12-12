@@ -6,23 +6,31 @@ ARG NOISE_VISUAL_DIFF_REF=7c152e65d8bd3c8225e89cb1de1b083ff6db4737
 ARG NOISE_VISUAL_DIFF_VERSION=0.14.4
 ARG NOISE_SDLC_REF=b34149d25f6ca679277c710b2eab1216c65b1a3b
 ARG NOISE_SDLC_VERSION=0.5.0
-ARG NOISE_A2A_REF=44bfa236fa17bab94ea0a2d8aa021711b70c4461
-ARG NOISE_A2A_VERSION=0.2.5
+ARG NOISE_A2A_REF=6fc03c0760dff1808a0cbb9e7ace1e5309185362
+ARG NOISE_A2A_VERSION=0.2.7
 
-ARG KIMI_VERSION=2.9.0
+ARG KIMI_VERSION=2.10.0
 ARG OPENCODE_VERSION=1.19.6
-ARG COMMAND_CODE_VERSION=1.95.0
+ARG COMMAND_CODE_VERSION=1.96.1
 # Lift this pin once Command Code accepts named-only semantic-conventions exports.
 # Until then 1.44 makes it fail before even --version.
 ARG COMMAND_CODE_SEMCONV_VERSION=1.43.0
 ARG CLINE_VERSION=3.0.76
 ARG KILO_VERSION=7.8.40
-ARG QWEN_VERSION=0.29.4
-ARG CRUSH_VERSION=0.105.0
+ARG QWEN_VERSION=0.29.10
+ARG CRUSH_VERSION=1.0.0
 
 # A local named context overrides this empty input stage when fonts are supplied.
 FROM scratch AS licensed-fonts
 COPY deploy/fonts-unsupplied /.no-licensed-fonts
+
+# A private candidate replaces only its own context, so other builds can reuse their layers.
+FROM scratch AS no-component-source
+COPY LICENSE /.no-component-source
+FROM no-component-source AS tasks-source
+FROM no-component-source AS a2a-source
+FROM no-component-source AS sdlc-source
+FROM no-component-source AS visual-diff-source
 
 # DSA-6607-1 fixes Bookworm APT package verification in 2.6.2.
 FROM node:26.12.1-bookworm-slim@sha256:28147155d47dc31abe0a46e0d12b59b2fb3d0a2dcc5dc65fce76a074180b16fe AS debian-security
@@ -142,7 +150,7 @@ RUN test "$(node --version)" = "v26.13.1" \
     && rm /tmp/chrome-final-libraries \
     && chmod 0555 /opt/noise-browser/server.mjs
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS go-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS go-build
 
 ARG VERSION=dev
 WORKDIR /src
@@ -157,7 +165,7 @@ RUN --mount=type=cache,id=deck-go-build,target=/root/.cache/go-build,sharing=loc
     && /out/noise-deck version \
     && CGO_ENABLED=0 go build -o /out/noisedeck-provision ./cmd/noisedeck-provision
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS task-workload-latch-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS task-workload-latch-build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/task-workload-latch/ ./cmd/task-workload-latch/
@@ -166,7 +174,7 @@ RUN set -eu; \
     set +e; /out/task-workload-latch >/dev/null 2>&1; latch_status="$?"; set -e; \
     test "${latch_status}" -eq 64
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS noise-tasks-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS noise-tasks-build
 
 # The task engine is packaged from an exact reviewed revision. Its host and
 # compatibility shim are linked to the fixed libexec root selected here.
@@ -177,6 +185,7 @@ ARG NOISE_TASKS_REPO=https://github.com/noisefloor-oss/tasks.git
 ARG NOISE_TASKS_REF
 ARG NOISE_TASKS_VERSION
 RUN --mount=type=secret,id=github_token \
+    --mount=type=bind,from=tasks-source,target=/run/deck-component-source \
     --mount=type=cache,id=deck-go-build,target=/root/.cache/go-build,sharing=locked \
     tasks_git_config="$(mktemp)" \
     && trap 'rm -f "${tasks_git_config}"' EXIT \
@@ -195,13 +204,14 @@ RUN --mount=type=secret,id=github_token \
     && install -d -m 0700 /out \
     && CGO_ENABLED=0 make package DESTDIR=/out PREFIX=/usr/local VERSION="${NOISE_TASKS_VERSION}"
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS a2a-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS a2a-build
 
 # Deck consumes the standalone client from an exact reviewed revision rather
 # than carrying a second copy and suite in this repository.
 ARG NOISE_A2A_REPO=https://github.com/noisefloor-oss/a2a.git
 ARG NOISE_A2A_REF
 RUN --mount=type=secret,id=github_token \
+    --mount=type=bind,from=a2a-source,target=/run/deck-component-source \
     a2a_git_config="$(mktemp)" \
     && trap 'rm -f "${a2a_git_config}"' EXIT \
     && if [ -s /run/secrets/github_token ]; then \
@@ -218,7 +228,7 @@ RUN --mount=type=secret,id=github_token \
     && install -d -m 0755 /out \
     && install -m 0555 /src/a2a/a2a.py /out/a2a
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS noise-sdlc-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS noise-sdlc-build
 
 # The SDLC catalog plugin is packaged from an exact reviewed revision, same
 # fetch contract as noise-tasks above. Its version is a source constant
@@ -228,6 +238,7 @@ ARG NOISE_SDLC_REPO=https://github.com/noisefloor-oss/sdlc.git
 ARG NOISE_SDLC_REF
 ARG NOISE_SDLC_VERSION
 RUN --mount=type=secret,id=github_token \
+    --mount=type=bind,from=sdlc-source,target=/run/deck-component-source \
     --mount=type=cache,id=deck-go-build,target=/root/.cache/go-build,sharing=locked \
     sdlc_git_config="$(mktemp)" \
     && trap 'rm -f "${sdlc_git_config}"' EXIT \
@@ -247,7 +258,7 @@ RUN --mount=type=secret,id=github_token \
       -o /out/usr/local/libexec/noise/noise-sdlc ./cmd/noise-sdlc \
     && test "$(/out/usr/local/libexec/noise/noise-sdlc --version)" = "${NOISE_SDLC_VERSION}"
 
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS visual-diff-go
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS visual-diff-go
 
 FROM node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496 AS noise-visual-diff-build
 
@@ -266,6 +277,7 @@ ARG NOISE_VISUAL_DIFF_REPO=https://github.com/noisefloor-oss/visual-diff.git
 ARG NOISE_VISUAL_DIFF_REF
 ARG NOISE_VISUAL_DIFF_VERSION
 RUN --mount=type=secret,id=github_token \
+    --mount=type=bind,from=visual-diff-source,target=/run/deck-component-source \
     vd_git_config="$(mktemp)" \
     && trap 'rm -f "${vd_git_config}"' EXIT \
     && if [ -s /run/secrets/github_token ]; then \
@@ -298,7 +310,7 @@ RUN --mount=type=secret,id=github_token \
 # already pinned above, rather than a new image to trust. The link is static so
 # the runtime carries the binary alone, with no libevent or ncurses runtime to
 # drift underneath it.
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS tmux-build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS tmux-build
 ARG TMUX_VERSION=3.6a
 ARG TMUX_SHA256=b6d8d9c76585db8ef5fa00d4931902fa4b8cbe8166f528f44fc403961a3f3759
 RUN set -eu; \
@@ -612,13 +624,13 @@ FROM core AS slim
 ARG TARGETARCH
 ARG NOISEDECK_RUNTIME_UID=1026
 ARG NOISEDECK_RUNTIME_GID=100
-ARG CLAUDE_CODE_VERSION=2.1.337
-ARG CLAUDE_BINARY_SHA256_AMD64=e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282
-ARG CLAUDE_BINARY_SHA256_ARM64=1159d8c5981163c3c988f8f543f0314ae2decee19d9c97926bad203ce93fb5ca
+ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CLAUDE_BINARY_SHA256_AMD64=b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06
+ARG CLAUDE_BINARY_SHA256_ARM64=da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb
 # These are the exact artifacts shipped by the image. Each descriptor's
 # comments record the last behavioral measurement for that provider, which is
 # not always the version pinned here.
-ARG CODEX_VERSION=0.174.0
+ARG CODEX_VERSION=0.177.3
 
 USER root
 ENV HOME=/root
@@ -689,19 +701,19 @@ ARG QWEN_VERSION
 ARG MIMO_VERSION=0.1.18
 ARG MIMO_SHA256_AMD64=ffbf03d12028d3989a6b61ad74e0f5751e85b114cf70c2a16a5712c298d1bb7d
 ARG MIMO_SHA256_ARM64=ff608a85492584889a00e036c883fae6b9fab5a86582ef108b38a136de7c4bf7
-ARG QODER_VERSION=1.1.106
-ARG CURSOR_AGENT_VERSION=2026.12.04-3564be9
-ARG CURSOR_AGENT_SHA256_AMD64=49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68
-ARG CURSOR_AGENT_SHA256_ARM64=53792978c23e6fdd50f7153908a3e0a4afa41d861026c16fd745959eaaf5ee44
-ARG GROK_VERSION=1.0.104
+ARG QODER_VERSION=1.1.111
+ARG CURSOR_AGENT_VERSION=2026.12.10-bbb5732
+ARG CURSOR_AGENT_SHA256_AMD64=05cc4609d415b89d2ef087739d98c08c1cef8e01f96ffaf8ead766bab7794df5
+ARG CURSOR_AGENT_SHA256_ARM64=867102a8c063f1dff9333c443eb7f04a4c3a446bae9a4f03227d63afa70395cc
+ARG GROK_VERSION=1.0.106
 # Oh My Pi 18.13.3 requires Bun 1.4.4 or later.
 ARG BUN_VERSION=1.4.4
-ARG OMP_VERSION=19.4.6
+ARG OMP_VERSION=19.5.1
 ARG CRUSH_VERSION
-ARG PI_VERSION=1.8.0
-ARG DEVIN_VERSION=3000.16.16
-ARG DEVIN_SHA256_AMD64=1cb9f1395caa1b430154fd8c9420d1f174d5b6a4fa211f472a4bfe957bc84c45
-ARG DEVIN_SHA256_ARM64=bfec88bd4d63fc91531b56f18567d07bf6553e57685b24ee26a48457e0040939
+ARG PI_VERSION=1.10.0
+ARG DEVIN_VERSION=3000.17.16
+ARG DEVIN_SHA256_AMD64=5cba0c2d804949ef864fc6933efd61fddfd0b413fbc4d66e8c9a966895f6b9f1
+ARG DEVIN_SHA256_ARM64=1e79ca5f3ecb7d122c701d26d5dfd61fa43d1d5e831e83c6726c5e2a0f997cde
 
 USER root
 ENV HOME=/root

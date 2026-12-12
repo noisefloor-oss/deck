@@ -161,6 +161,18 @@ test("the news tier speaks at rest and yields to hover and focus", () => {
   });
 });
 
+test("a terminal hint speaks through the info bar and clears without erasing the news", () => {
+  const { bar, status } = infoBarHarness();
+  bar.setNews("chats", "agent news");
+  bar.setTransientHint("Task 126: inspect the terminal link · pending");
+  assert.equal(status.textContent, "Task 126: inspect the terminal link · pending");
+  assert.equal(status.dataset.mode, "hint");
+  bar.setTransientHint(null);
+  assert.equal(status.textContent, "agent news");
+  assert.equal(status.dataset.mode, "news");
+  bar.dispose();
+});
+
 test("an announced outcome speaks at rest, then clears itself", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   withStorage(() => {

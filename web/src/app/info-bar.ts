@@ -103,6 +103,7 @@ export class InfoBar {
   // say unprompted. Hover and focus hints win while they last.
   private news: string | null = null;
   private slot = new NewsSlot();
+  private transientHint: string | null = null;
   private hint: string | null = null;
   private announceTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -178,6 +179,14 @@ export class InfoBar {
     this.setHint(this.speakingHint());
   }
 
+  // setTransientHint lets terminal links speak through the same strip even
+  // though xterm paints no DOM element for the delegated listeners to find.
+  setTransientHint(hint: string | null): void {
+    if (this.disposed) return;
+    this.transientHint = hint;
+    this.setHint(this.speakingHint());
+  }
+
   // announce speaks one sentence at rest for a few seconds: the outcome of
   // something Deck did for you without asking.
   announce(sentence: string): void {
@@ -234,7 +243,7 @@ export class InfoBar {
   // speakingHint is the one precedence, in one place: keyboard focus, then
   // the pointer, then the resting news sentence.
   private speakingHint(): string | null {
-    return this.keyboardHint() ?? this.pointerHint() ?? this.news;
+    return this.keyboardHint() ?? this.transientHint ?? this.pointerHint() ?? this.news;
   }
 
   private pointerHint(): string | null {
@@ -259,7 +268,7 @@ export class InfoBar {
     if (this.disposed) return;
     const hint = this.hint;
     this.status.textContent = hint ?? "";
-    this.status.dataset.mode = hint !== null && hint === this.news && this.keyboardHint() === null && this.pointerHint() === null ? "news" : "hint";
+    this.status.dataset.mode = hint !== null && hint === this.news && this.keyboardHint() === null && this.transientHint === null && this.pointerHint() === null ? "news" : "hint";
   }
 }
 

@@ -356,10 +356,10 @@ function makeHarness(
   };
 }
 
-function withEnv(
-  run: (harness: Harness) => void,
+async function withEnv(
+  run: (harness: Harness) => void | Promise<void>,
   onProjectListRendered?: () => void,
-): void {
+): Promise<void> {
   const originalRAF = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
@@ -402,7 +402,8 @@ function withEnv(
   const harness = makeHarness(raf, env, onProjectListRendered);
 
   try {
-    run(harness);
+    await Promise.resolve();
+    await run(harness);
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
     (globalThis as unknown as { window?: unknown }).window = originalWindow;
@@ -412,8 +413,8 @@ function withEnv(
   }
 }
 
-test("a session row menu is positioned after layout settles, using the row rect", () => {
-  withEnv(({ sidebar, sessionRow, raf }) => {
+test("a session row menu is positioned after layout settles, using the row rect", async () => {
+  await withEnv(async ({ sidebar, sessionRow, raf }) => {
     sidebar.openSessionMenu("s1");
     const menu = (sidebar as unknown as { popoverRegion(): FakeElement | null }).popoverRegion()?.querySelector("[data-popover-backdrop]")?.querySelector("[role=menu]");
     assert.notEqual(menu, null, "menu should be mounted");
@@ -447,8 +448,8 @@ function placeSessionMenu(
   return { top: menu.style.top, rowRect: harness.sessionRow.getBoundingClientRect() };
 }
 
-test("a row menu whose height exceeds the space below opens upward", () => {
-  withEnv((harness) => {
+test("a row menu whose height exceeds the space below opens upward", async () => {
+  await withEnv(async (harness) => {
     const { top, rowRect } = placeSessionMenu(harness, 40, 100);
     assert.ok(rowRect.bottom + 40 > 100, "fixture: a downward menu would run past the viewport");
     assert.equal(
@@ -459,8 +460,8 @@ test("a row menu whose height exceeds the space below opens upward", () => {
   });
 });
 
-test("a row menu with room below still opens downward", () => {
-  withEnv((harness) => {
+test("a row menu with room below still opens downward", async () => {
+  await withEnv(async (harness) => {
     const { top, rowRect } = placeSessionMenu(harness, 40, 900);
     assert.equal(top, `${rowRect.bottom - 2}px`, "a menu that fits below should not flip");
   });
@@ -470,8 +471,8 @@ test("a row menu with room below still opens downward", () => {
 // it is pinned inside the viewport at the sidebar's 8px inset and scrolls
 // within itself, so its last row is still reachable. Flipping into a space
 // that is also too small would buy nothing.
-test("a row menu that fits neither side is pinned inside the viewport and scrolls", () => {
-  withEnv((harness) => {
+test("a row menu that fits neither side is pinned inside the viewport and scrolls", async () => {
+  await withEnv(async (harness) => {
     const { top, rowRect } = placeSessionMenu(harness, 200, 100);
     assert.ok(rowRect.top < 200, "fixture: the space above cannot hold the menu either");
     assert.equal(top, "8px", "a menu taller than the viewport starts at the top inset");
@@ -479,7 +480,7 @@ test("a row menu that fits neither side is pinned inside the viewport and scroll
     assert.equal(menu.style.maxHeight, "84px", "and is capped to the viewport minus both insets");
     assert.equal(menu.style.overflowY, "auto", "so its rows scroll rather than clip");
   });
-  withEnv((harness) => {
+  await withEnv(async (harness) => {
     // Row 60–100 in a 150px viewport: 70px fits neither below (168) nor
     // above (-8), but does fit the viewport, so it is pinned to the bottom
     // inset; the cap is set but never binds.
@@ -489,8 +490,8 @@ test("a row menu that fits neither side is pinned inside the viewport and scroll
   });
 });
 
-test("a row menu whose last pixel lands on the viewport edge does not flip", () => {
-  withEnv((harness) => {
+test("a row menu whose last pixel lands on the viewport edge does not flip", async () => {
+  await withEnv(async (harness) => {
     const rowRect = harness.sessionRow.getBoundingClientRect();
     // Exactly filling the space below is a fit: the overlap is part of the
     // menu's own extent, so ignoring it would flip this one for nothing.
@@ -500,8 +501,8 @@ test("a row menu whose last pixel lands on the viewport edge does not flip", () 
   });
 });
 
-test("a row menu keeps its downward placement when the viewport height is unknown", () => {
-  withEnv((harness) => {
+test("a row menu keeps its downward placement when the viewport height is unknown", async () => {
+  await withEnv(async (harness) => {
     const { top, rowRect } = placeSessionMenu(harness, 40, 0);
     assert.equal(top, `${rowRect.bottom - 2}px`, "a zero viewport measures nothing and must not move the menu");
   });
@@ -511,8 +512,8 @@ test("a row menu keeps its downward placement when the viewport height is unknow
 // after the menu opened, or the window shrank — overflows anyway, and a
 // flipped placement is not exempt from the clamp. Likewise a row scrolled
 // above the top edge must not drag its menu off the top.
-test("a flipped row menu that still overflows the bottom is pinned inside the viewport", () => {
-  withEnv((harness) => {
+test("a flipped row menu that still overflows the bottom is pinned inside the viewport", async () => {
+  await withEnv(async (harness) => {
     // Row 900..940 in a 768px viewport: downward overflows, upward
     // (862 - 300 = 562 >= 0) qualifies for the flip, yet the flipped
     // bottom lands at 902 — past the edge. The clamp pins the menu to the
@@ -525,8 +526,8 @@ test("a flipped row menu that still overflows the bottom is pinned inside the vi
   });
 });
 
-test("a row menu whose row scrolled above the viewport is pinned to the top inset", () => {
-  withEnv((harness) => {
+test("a row menu whose row scrolled above the viewport is pinned to the top inset", async () => {
+  await withEnv(async (harness) => {
     // Row -40..0: downward placement puts the menu top at -2, off the top
     // edge where nothing can reach it.
     harness.sessionRow.getBoundingClientRect = () => rect(-40, 20, 0, 250);
@@ -535,8 +536,8 @@ test("a row menu whose row scrolled above the viewport is pinned to the top inse
   });
 });
 
-test("a row menu keeps its downward placement when its own height is unknown", () => {
-  withEnv((harness) => {
+test("a row menu keeps its downward placement when its own height is unknown", async () => {
+  await withEnv(async (harness) => {
     // The DOM-free callers report a zero height; a viewport this short would
     // otherwise satisfy every part of the flip.
     const { top, rowRect } = placeSessionMenu(harness, 0, 50);
@@ -544,8 +545,8 @@ test("a row menu keeps its downward placement when its own height is unknown", (
   });
 });
 
-test("a project row menu hangs from the inner project row, not the expanded <li>", () => {
-  withEnv(({ sidebar, projectRow, projectLi, raf }) => {
+test("a project row menu hangs from the inner project row, not the expanded <li>", async () => {
+  await withEnv(async ({ sidebar, projectRow, projectLi, raf }) => {
     sidebar.openProjectMenu("p1");
     const menu = (sidebar as unknown as { popoverRegion(): FakeElement | null }).popoverRegion()?.querySelector("[data-popover-backdrop]")?.querySelector("[role=menu]");
     assert.notEqual(menu, null, "menu should be mounted");
@@ -564,8 +565,8 @@ test("a project row menu hangs from the inner project row, not the expanded <li>
 // scroll/resize re-placement, the header menu's document keydown and
 // focus net — must come down with that markup. A leaked set stays live
 // behind every later menu and piles up with each switch.
-test("opening the projects header menu over a row menu releases the row menu's window listeners", () => {
-  withEnv(({ sidebar, window, fireWindow, lastMenu }) => {
+test("opening the projects header menu over a row menu releases the row menu's window listeners", async () => {
+  await withEnv(async ({ sidebar, window, fireWindow, lastMenu }) => {
     sidebar.openSessionMenu("s1");
     const rowMenu = lastMenu();
     // The registry mutates its arrays in place, so snapshot the functions.
@@ -587,8 +588,8 @@ test("opening the projects header menu over a row menu releases the row menu's w
   });
 });
 
-test("opening a row menu over the projects header menu releases its document listeners", () => {
-  withEnv(({ sidebar, window, document, fireDocument, projectsAnchor, lastMenu }) => {
+test("opening a row menu over the projects header menu releases its document listeners", async () => {
+  await withEnv(async ({ sidebar, window, document, fireDocument, projectsAnchor, lastMenu }) => {
     sidebar.openProjectsMenu();
     const headerMenu = lastMenu();
     assert.equal(projectsAnchor.getAttribute("aria-expanded"), "true", "fixture: the header trigger is pressed");
@@ -606,8 +607,8 @@ test("opening a row menu over the projects header menu releases its document lis
   });
 });
 
-test("a row menu that replaced the header menu survives the next render", () => {
-  withEnv(({ sidebar, lastMenu }) => {
+test("a row menu that replaced the header menu survives the next render", async () => {
+  await withEnv(async ({ sidebar, lastMenu }) => {
     sidebar.openProjectsMenu();
     sidebar.openProjectMenu("p1");
     const rowMenu = lastMenu();
@@ -621,8 +622,8 @@ test("a row menu that replaced the header menu survives the next render", () => 
   });
 });
 
-test("repeated row and header switching leaves one listener set, not a pile", () => {
-  withEnv(({ sidebar, window, document, lastMenu }) => {
+test("repeated row and header switching leaves one listener set, not a pile", async () => {
+  await withEnv(async ({ sidebar, window, document, lastMenu }) => {
     const menus: FakeElement[] = [];
     const open = (header: boolean, step: number): void => {
       if (header) sidebar.openProjectsMenu();
@@ -646,8 +647,8 @@ test("repeated row and header switching leaves one listener set, not a pile", ()
   });
 });
 
-test("dispose releases the open menus' window and document listeners", () => {
-  withEnv(({ sidebar, window, document, fireDocument }) => {
+test("dispose releases the open menus' window and document listeners", async () => {
+  await withEnv(async ({ sidebar, window, document, fireDocument }) => {
     sidebar.openProjectsMenu();
     sidebar.openSessionMenu("s1");
     sidebar.openProjectsMenu();
@@ -669,23 +670,23 @@ test("dispose releases the open menus' window and document listeners", () => {
 // sidebar (the titlebar chip) re-derives from, so both row-redraw paths
 // must fire it — a redraw path that skips the notification leaves every
 // mirror stale.
-test("every row redraw fires the project-list observer", () => {
+test("every row redraw fires the project-list observer", async () => {
   let fires = 0;
-  withEnv(({ sidebar }) => {
-    assert.equal(fires, 1, "the constructor's initial render notifies");
+  await withEnv(async ({ sidebar }) => {
+    assert.equal(fires, 2, "the constructor's loading and restored paints notify");
     // model is private; reach it only to force the next render to paint.
     const internals = sidebar as unknown as {
       model: { groups: { project: { name: string } }[] };
     };
     internals.model.groups[0]!.project.name = "beta";
     sidebar.render();
-    assert.equal(fires, 2, "a full render that repaints notifies");
+    assert.equal(fires, 3, "a full render that repaints notifies");
     // renderProjectList is private; the cast reaches the partial redraw.
     const partial = sidebar as unknown as { renderProjectList(): void };
     partial.renderProjectList();
-    assert.equal(fires, 3, "a list-only redraw notifies");
+    assert.equal(fires, 4, "a list-only redraw notifies");
     sidebar.render();
-    assert.equal(fires, 4,
+    assert.equal(fires, 5,
       "a render after a partial redraw repaints — the list-only write dropped the cached markup");
   }, () => {
     fires += 1;
@@ -700,8 +701,8 @@ test("every row redraw fires the project-list observer", () => {
 // The phone's leading status cell rides the same output edge: the 1.5s
 // streaming window is far shorter than the 10s poll, so a cell only a full
 // render writes is empty for the whole window — or stuck after it.
-test("setStreaming patches the leading status cell on both edges", () => {
-  withEnv(({ sidebar, container }) => {
+test("setStreaming patches the leading status cell on both edges", async () => {
+  await withEnv(async ({ sidebar, container }) => {
     const cell = () => container.querySelector('[data-session="s1"]')!.querySelector("[data-session-status]")!;
     assert.equal(cell().innerHTML, "", "the cell starts empty");
     sidebar.setStreaming("s1", true);
@@ -712,8 +713,8 @@ test("setStreaming patches the leading status cell on both edges", () => {
   });
 });
 
-test("a divergent meta patch forces the next render to repaint", () => {
-  withEnv(({ sidebar, container, sessionMetaSpan }) => {
+test("a divergent meta patch forces the next render to repaint", async () => {
+  await withEnv(async ({ sidebar, container, sessionMetaSpan }) => {
     sidebar.setStreaming("s1", true);
     assert.ok(sessionMetaSpan.innerHTML.includes("output streaming"),
       "setStreaming did not patch the session's meta span");
@@ -758,7 +759,7 @@ interface SessionDragRail extends DragList {
   getAttribute(name: string): string | null;
 }
 
-function withDragEnv(run: (harness: ReturnType<typeof makeDragHarness>) => void): void {
+async function withDragEnv(run: (harness: ReturnType<typeof makeDragHarness>) => void | Promise<void>): Promise<void> {
   const originalRAF = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
@@ -777,7 +778,8 @@ function withDragEnv(run: (harness: ReturnType<typeof makeDragHarness>) => void)
   (globalThis as unknown as { CSS: unknown }).CSS = { escape: (s: string) => s };
 
   try {
-    run(makeDragHarness());
+    await Promise.resolve();
+    await run(makeDragHarness());
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
     (globalThis as unknown as { window?: unknown }).window = originalWindow;
@@ -908,8 +910,8 @@ function makeDragHarness(): {
 // Project rows move by menu alone: the rows carry no draggable attribute
 // and the shell binds no project drag handlers, so a drag gesture over the
 // list paints nothing and commits nothing.
-test("a drag gesture over the project list is inert", () => {
-  withDragEnv(({ rows, list, saved }) => {
+test("a drag gesture over the project list is inert", async () => {
+  await withDragEnv(async ({ rows, list, saved }) => {
     const source = rows[0]!;
     const target = rows[1]!;
     const dataTransfer = { effectAllowed: "", dropEffect: "", setData() {} };
@@ -1354,7 +1356,7 @@ function makeLayoutHarness(raf: (() => void)[], layout: SidebarLayout | null): L
       return match !== null ? fakeToggleButton(match[1]!) : null;
     },
     querySelectorAll(sel) {
-      return sel === "[data-project-toggle]"
+      return sel === "[data-project-toggle]" && container.innerHTML.includes("data-project-toggle")
         ? groups.map((g) => fakeToggleButton(g.project.id))
         : [];
     },
@@ -1422,6 +1424,7 @@ async function withLayoutEnv(
   const harness = makeLayoutHarness(raf, layout);
 
   try {
+    await Promise.resolve();
     await run(harness);
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
@@ -1460,10 +1463,10 @@ test("the sidebar applies loaded expansion after mount", async () => {
   });
 });
 
-test("stale layout ids are ignored, falling back to defaults", async () => {
+test("stale layout ids are ignored without losing valid saved order", async () => {
   await withLayoutEnv({ expanded: ["gone"], projects: ["gone", "p2"], sessions: {} }, async ({ container }) => {
     await Promise.resolve();
-    assert.deepEqual(projectOrderInHtml(container.innerHTML), ["p1", "p2", "p3"]);
+    assert.deepEqual(projectOrderInHtml(container.innerHTML), ["p2", "p1", "p3"]);
     const p1Rail = container.innerHTML.match(/id="sessions-p1"[^>]*>/);
     assert.notEqual(p1Rail, null, "p1 sessions rail should render");
     assert.ok(p1Rail !== null && !p1Rail[0]!.includes("hidden"), "p1 should expand by default when no valid saved expansion exists");
@@ -1628,7 +1631,7 @@ function makeDeferredLayoutHarness(raf: (() => void)[]): DeferredLayoutHarness {
       return match !== null ? fakeToggleButton(match[1]!) : null;
     },
     querySelectorAll(sel) {
-      return sel === "[data-project-toggle]"
+      return sel === "[data-project-toggle]" && container.innerHTML.includes("data-project-toggle")
         ? groups.map((g) => fakeToggleButton(g.project.id))
         : [];
     },
@@ -2119,7 +2122,7 @@ function makeKeyboardHarness(): KeyboardHarness {
   };
 }
 
-function withKeyboardEnv(run: (harness: KeyboardHarness) => void): void {
+async function withKeyboardEnv(run: (harness: KeyboardHarness) => void | Promise<void>): Promise<void> {
   const originalRAF = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
@@ -2141,7 +2144,8 @@ function withKeyboardEnv(run: (harness: KeyboardHarness) => void): void {
   const harness = makeKeyboardHarness();
 
   try {
-    run(harness);
+    await Promise.resolve();
+    await run(harness);
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
     (globalThis as unknown as { window?: unknown }).window = originalWindow;
@@ -2150,8 +2154,8 @@ function withKeyboardEnv(run: (harness: KeyboardHarness) => void): void {
   }
 }
 
-test("Down from the last visible row of an expanded project reaches the next project", () => {
-  withKeyboardEnv(({ sessionS2, toggleP2, keydown }) => {
+test("Down from the last visible row of an expanded project reaches the next project", async () => {
+  await withKeyboardEnv(async ({ sessionS2, toggleP2, keydown }) => {
     sessionS2.focus();
     keydown(sessionS2, "ArrowDown");
     assert.equal(sessionS2.getAttribute("tabindex"), "-1");
@@ -2160,8 +2164,8 @@ test("Down from the last visible row of an expanded project reaches the next pro
   });
 });
 
-test("Left on a project collapses it and its sessions leave the walk", () => {
-  withKeyboardEnv(({ toggleP1, sessionS1, sessionS2, toggleP2, keydown }) => {
+test("Left on a project collapses it and its sessions leave the walk", async () => {
+  await withKeyboardEnv(async ({ toggleP1, sessionS1, sessionS2, toggleP2, keydown }) => {
     toggleP1.focus();
     const outcome = keydown(toggleP1, "ArrowLeft");
     assert.equal(outcome.defaultPrevented, true, "the collapse key is handled");
@@ -2173,8 +2177,8 @@ test("Left on a project collapses it and its sessions leave the walk", () => {
   });
 });
 
-test("Right on a project expands it and its sessions rejoin the walk", () => {
-  withKeyboardEnv(({ toggleP2, sessionS3, keydown }) => {
+test("Right on a project expands it and its sessions rejoin the walk", async () => {
+  await withKeyboardEnv(async ({ toggleP2, sessionS3, keydown }) => {
     toggleP2.focus();
     keydown(toggleP2, "ArrowRight");
     assert.equal(toggleP2.getAttribute("aria-expanded"), "true");
@@ -2185,8 +2189,8 @@ test("Right on a project expands it and its sessions rejoin the walk", () => {
   });
 });
 
-test("Left and Right on a session row change nothing", () => {
-  withKeyboardEnv(({ sessionS1, railP1, keydown }) => {
+test("Left and Right on a session row change nothing", async () => {
+  await withKeyboardEnv(async ({ sessionS1, railP1, keydown }) => {
     sessionS1.focus();
     const left = keydown(sessionS1, "ArrowLeft");
     const right = keydown(sessionS1, "ArrowRight");
@@ -2196,8 +2200,8 @@ test("Left and Right on a session row change nothing", () => {
   });
 });
 
-test("Enter on a control inside a row is left to the control", () => {
-  withKeyboardEnv(({ sessionS1, keydown }) => {
+test("Enter on a control inside a row is left to the control", async () => {
+  await withKeyboardEnv(async ({ sessionS1, keydown }) => {
     // The session row menu trigger is a tab stop of its own; the list must
     // not swallow its activation and select the session instead.
     const trigger = fakeDomElement("button", { "data-session-menu": "s1" });
@@ -2209,8 +2213,8 @@ test("Enter on a control inside a row is left to the control", () => {
   });
 });
 
-test("arrows do nothing while a search input has focus", () => {
-  withKeyboardEnv(({ input, toggleP1, keydown }) => {
+test("arrows do nothing while a search input has focus", async () => {
+  await withKeyboardEnv(async ({ input, toggleP1, keydown }) => {
     input.focus();
     const outcome = keydown(input, "ArrowDown");
     assert.equal(outcome.defaultPrevented, false, "arrow is ignored in the input");
@@ -2219,8 +2223,8 @@ test("arrows do nothing while a search input has focus", () => {
   });
 });
 
-test("the focused row survives a re-render", () => {
-  withKeyboardEnv(({ sidebar, sessionS2, keydown }) => {
+test("the focused row survives a re-render", async () => {
+  await withKeyboardEnv(async ({ sidebar, sessionS2, keydown }) => {
     sessionS2.focus();
     assert.equal((globalThis as unknown as { document?: { activeElement?: FakeDomElement | null } }).document?.activeElement, sessionS2);
     (sidebar as unknown as { renderProjectList(): void }).renderProjectList();
@@ -2504,10 +2508,10 @@ function makeColorHarness(
   };
 }
 
-function withColorEnv(
+async function withColorEnv(
   groups: ProjectWithSessions[],
-  run: (harness: ColorHarness) => void,
-): void {
+  run: (harness: ColorHarness) => void | Promise<void>,
+): Promise<void> {
   const originalRAF = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
@@ -2533,7 +2537,8 @@ function withColorEnv(
   const harness = makeColorHarness(groups, raf);
 
   try {
-    run(harness);
+    await Promise.resolve();
+    await run(harness);
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
     (globalThis as unknown as { window?: unknown }).window = originalWindow;
@@ -2602,6 +2607,7 @@ async function withModelEnv(run: (harness: ModelHarness) => Promise<void>): Prom
     } as unknown as ApiClient;
     const model = new SidebarModel(api, {}, false);
     await model.refresh();
+    await Promise.resolve();
     await run({ ...makeColorHarness(model.groups, raf, model), model, writes });
   } finally {
     (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame = originalRAF;
@@ -2664,10 +2670,10 @@ const projectFixture = (
   autoColor,
 });
 
-test("auto-color reaches a session tile when the session has no colour tag", () => {
-  withColorEnv(
+test("auto-color reaches a session tile when the session has no colour tag", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")], null, "var(--color-mark-crimson)")],
-    ({ container }) => {
+    async ({ container }) => {
       const tile = tileSpanForSession(container.innerHTML, "s1");
       assert.notEqual(tile, null, "session row renders a tile");
       assert.ok(tile!.includes('style="background:var(--color-mark-crimson)"'), "tile inherits the project's auto-color token");
@@ -2675,10 +2681,10 @@ test("auto-color reaches a session tile when the session has no colour tag", () 
   );
 });
 
-test("auto-color does not overwrite a user-assigned session colour tag", () => {
-  withColorEnv(
+test("auto-color does not overwrite a user-assigned session colour tag", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1", { color: "amber" })], null, "var(--color-mark-crimson)")],
-    ({ container }) => {
+    async ({ container }) => {
       const tile = tileSpanForSession(container.innerHTML, "s1");
       assert.ok(tile!.includes('style="background:var(--color-mark-gold)"'), "session tag wins over project auto-color");
       assert.ok(!tile!.includes("var(--color-mark-crimson)"), "auto-color token is not used");
@@ -2694,15 +2700,15 @@ test("auto-color does not overwrite a user-assigned session colour tag", () => {
 // hue, so two neighbouring rows can wear near-identical hues and the rail
 // stops reading as a ramp. The assertions pair each rendered row, in row
 // order, with the hue its chevron paints.
-test("a moved row takes the hue of the position it lands in", () => {
-  withColorEnv(
+test("a moved row takes the hue of the position it lands in", async () => {
+  await withColorEnv(
     [
       projectFixture("p1", []),
       projectFixture("p2", []),
       projectFixture("p3", []),
       projectFixture("p4", []),
     ],
-    ({ sidebar, container, list }) => {
+    async ({ sidebar, container, list }) => {
       // The fixture names sort p1..p4, so the pre-move ramp is the
       // alphabetical spread.
       assert.deepEqual(rowTintsInHtml(container.innerHTML), [
@@ -2739,10 +2745,10 @@ test("a moved row takes the hue of the position it lands in", () => {
 // The rendered markup is the affordance: a project row without draggable
 // starts no browser drag at all, while the session row keeps its in-rail
 // reorder gesture.
-test("rendered project rows are not draggable while session rows are", () => {
-  withColorEnv(
+test("rendered project rows are not draggable while session rows are", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")])],
-    ({ container }) => {
+    async ({ container }) => {
       const html = container.innerHTML;
       const projectRow = /<li data-project="p1"[^>]*>/.exec(html);
       assert.notEqual(projectRow, null, "the project row rendered");
@@ -2761,10 +2767,10 @@ test("rendered project rows are not draggable while session rows are", () => {
 // field carries no inset of its own, because an inset shifts the text right on
 // entry, and keeps the row's body size and medium weight so the
 // glyphs hold their weight while editable.
-test("the rename inputs are chromeless and keep the row's type", () => {
-  withColorEnv(
+test("the rename inputs are chromeless and keep the row's type", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")], null, "var(--color-mark-crimson)")],
-    ({ sidebar, container }) => {
+    async ({ sidebar, container }) => {
       sidebar.startRenameSession("s1");
       const sessionInput = /<input data-rename-input[^>]*/.exec(container.innerHTML)?.[0] ?? "";
       assert.ok(sessionInput.includes("text-body font-medium"), "the session input carries the row's body size and medium weight");
@@ -2798,10 +2804,10 @@ test("the rename inputs are chromeless and keep the row's type", () => {
 // is the store, and a model refresh — which rebuilds groups from the server
 // with no colours — must not drop or resurrect it. The map is what survives;
 // the render choke point re-applies it.
-test("a project colour survives a group rebuild and persists through the layout document", () => {
-  withColorEnv(
+test("a project colour survives a group rebuild and persists through the layout document", async () => {
+  await withColorEnv(
     [projectFixture("p1", []), projectFixture("p2", [])],
-    ({ sidebar, groups, savedLayouts }) => {
+    async ({ sidebar, groups, savedLayouts }) => {
       const internals = sidebar as unknown as {
         projectColors: Record<string, string>;
         saveLayout(): void;
@@ -2833,10 +2839,10 @@ test("a project colour survives a group rebuild and persists through the layout 
 // project litters the rail with a + on each row. The cluster reveals on the
 // row's hover/focus in both states - the Fastmail model - so the resting
 // expanded sidebar carries no extra chrome.
-test("an expanded project's action cluster stays hidden until the row is hovered", () => {
-  withColorEnv(
+test("an expanded project's action cluster stays hidden until the row is hovered", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")])],
-    ({ sidebar, container }) => {
+    async ({ sidebar, container }) => {
       const internals = sidebar as unknown as {
         expandedProjects: Set<string>;
         expansionTouched: boolean;
@@ -2855,10 +2861,10 @@ test("an expanded project's action cluster stays hidden until the row is hovered
 // The chevron and the session rail read one effective project colour, so a
 // clear must clear them together — a chevron that drops its tint while the
 // rail keeps painting the old hue is the report that motivated this pin.
-test("clearing a project tag clears the chevron and the rail together", () => {
-  withColorEnv(
+test("clearing a project tag clears the chevron and the rail together", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")])],
-    ({ sidebar, container, sidebarModel }) => {
+    async ({ sidebar, container, sidebarModel }) => {
       // With the preference on, clearing a tag legitimately shows the auto
       // tint again; this pin is about the tag clear itself, so the tints
       // are off and the cleared state shows nothing.
@@ -2884,10 +2890,10 @@ test("clearing a project tag clears the chevron and the rail together", () => {
   );
 });
 
-test("a user-assigned project colour does not flow to sessions automatically", () => {
-  withColorEnv(
+test("a user-assigned project colour does not flow to sessions automatically", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")], "red", null)],
-    ({ sidebar, container }) => {
+    async ({ sidebar, container }) => {
       // A user-assigned colour reaches a row through the saved layout map at
       // the render choke point, not by a fixture pre-setting the group.
       const internals = sidebar as unknown as {
@@ -2905,10 +2911,10 @@ test("a user-assigned project colour does not flow to sessions automatically", (
   );
 });
 
-test("turning auto-color off restores the provider hue on every tile", () => {
-  withColorEnv(
+test("turning auto-color off restores the provider hue on every tile", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")], null, "var(--color-mark-crimson)")],
-    ({ sidebar, container, sidebarModel }) => {
+    async ({ sidebar, container, sidebarModel }) => {
       assert.ok(tileSpanForSession(container.innerHTML, "s1")!.includes("var(--color-mark-crimson)"), "tile starts tinted");
       sidebarModel.setAutoColorProjects(false);
       sidebar.render();
@@ -2919,10 +2925,10 @@ test("turning auto-color off restores the provider hue on every tile", () => {
   );
 });
 
-test("a project with only an automatic colour offers the clearing row, not the tint", () => {
-  withColorEnv(
+test("a project with only an automatic colour offers the clearing row, not the tint", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")], null, "var(--color-mark-crimson)")],
-    ({ sidebar, popovers, raf, lastMenuHtml }) => {
+    async ({ sidebar, popovers, raf, lastMenuHtml }) => {
       sidebar.openProjectMenu("p1");
       // Drain the single positioning animation frame.
       for (const cb of raf) cb();
@@ -2940,10 +2946,10 @@ test("a project with only an automatic colour offers the clearing row, not the t
   );
 });
 
-test("a user-tagged project still offers its colour to sessions", () => {
-  withColorEnv(
+test("a user-tagged project still offers its colour to sessions", async () => {
+  await withColorEnv(
     [projectFixture("p1", [sessionFixture("s1")])],
-    ({ sidebar, lastMenuHtml }) => {
+    async ({ sidebar, lastMenuHtml }) => {
       (sidebar as unknown as { projectColors: Record<string, string> }).projectColors.p1 = "violet";
       sidebar.render();
       sidebar.openProjectMenu("p1");
@@ -3066,10 +3072,10 @@ test("clicking each neutral swatch persists its tag key", async () => {
 // focus showed its old hint in the info bar, so the strip and the attribute
 // would disagree until the next focus change; the move re-announces on the
 // bar's one update path, the delegated focusin listener on the app root.
-test("a boundary move re-announces the focused row's new hint through focusin", () => {
-  withColorEnv(
+test("a boundary move re-announces the focused row's new hint through focusin", async () => {
+  await withColorEnv(
     [projectFixture("p1", []), projectFixture("p2", [])],
-    ({ sidebar, menuRow, raf }) => {
+    async ({ sidebar, menuRow, raf }) => {
       const globals = globalThis as unknown as { FocusEvent?: unknown };
       const originalFocusEvent = globals.FocusEvent;
       globals.FocusEvent = class {
@@ -3108,10 +3114,10 @@ test("a boundary move re-announces the focused row's new hint through focusin", 
   );
 });
 
-test("a project-menu move redraws the rail without closing its popover", () => {
-  withColorEnv(
+test("a project-menu move redraws the rail without closing its popover", async () => {
+  await withColorEnv(
     [projectFixture("p1", []), projectFixture("p2", [])],
-    ({ sidebar, container, popovers, raf, lastMenuHtml }) => {
+    async ({ sidebar, container, popovers, raf, lastMenuHtml }) => {
       sidebar.openProjectMenu("p1");
       for (const cb of raf) cb();
       const menu = popovers.querySelector("[data-popover-backdrop]")?.querySelector("[role=menu]");
@@ -3137,10 +3143,10 @@ test("a project-menu move redraws the rail without closing its popover", () => {
 
 // Move to top is the long move, and with three rows it is distinguishable
 // from Move up: the row skips every project above it in one press.
-test("a project-menu Move to top lands the row first in one press", () => {
-  withColorEnv(
+test("a project-menu Move to top lands the row first in one press", async () => {
+  await withColorEnv(
     [projectFixture("p1", []), projectFixture("p2", []), projectFixture("p3", [])],
-    ({ sidebar, container, popovers, raf, lastMenuHtml }) => {
+    async ({ sidebar, container, popovers, raf, lastMenuHtml }) => {
       sidebar.openProjectMenu("p3");
       for (const cb of raf) cb();
       const menu = popovers.querySelector("[data-popover-backdrop]")?.querySelector("[role=menu]");
@@ -3364,7 +3370,7 @@ function makeHeaderHarness(
   };
 }
 
-function withHeaderEnv(run: (harness: HeaderHarness) => void): void {
+async function withHeaderEnv(run: (harness: HeaderHarness) => void | Promise<void>): Promise<void> {
   const originalRAF = (globalThis as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
   const originalDocument = (globalThis as unknown as { document?: unknown }).document;
@@ -3399,7 +3405,8 @@ function withHeaderEnv(run: (harness: HeaderHarness) => void): void {
   (globalThis as unknown as { CSS: unknown }).CSS = { escape: (s: string) => s };
 
   try {
-    run(makeHeaderHarness(raf, {
+    await Promise.resolve();
+    await run(makeHeaderHarness(raf, {
       window: fakeWindow,
       document: fakeDocument,
       fireDocument: (type, ev = {}) => fire(docReg, type, ev),
@@ -3413,8 +3420,8 @@ function withHeaderEnv(run: (harness: HeaderHarness) => void): void {
   }
 }
 
-test("the projects header menu drops below-left with its edge on the trigger's pill edge", () => {
-  withHeaderEnv(({ sidebar, anchor, raf, menu }) => {
+test("the projects header menu drops below-left with its edge on the trigger's pill edge", async () => {
+  await withHeaderEnv(async ({ sidebar, anchor, raf, menu }) => {
     sidebar.openProjectsMenu();
     const mounted = menu();
     assert.notEqual(mounted, null, "menu should be mounted");
@@ -3425,8 +3432,8 @@ test("the projects header menu drops below-left with its edge on the trigger's p
   });
 });
 
-test("the trigger takes the pressed state only while its menu is open", () => {
-  withHeaderEnv(({ sidebar, anchor, backdropFire }) => {
+test("the trigger takes the pressed state only while its menu is open", async () => {
+  await withHeaderEnv(async ({ sidebar, anchor, backdropFire }) => {
     assert.equal(anchor.getAttribute("aria-expanded"), "false");
     sidebar.openProjectsMenu();
     assert.equal(anchor.getAttribute("aria-expanded"), "true", "open menu presses the trigger");
@@ -3440,8 +3447,8 @@ test("the trigger takes the pressed state only while its menu is open", () => {
   });
 });
 
-test("Expand all expands every project and Collapse all still collapses them", () => {
-  withHeaderEnv(({ sidebar, row }) => {
+test("Expand all expands every project and Collapse all still collapses them", async () => {
+  await withHeaderEnv(async ({ sidebar, row }) => {
     const state = sidebar as unknown as { expandedProjects: Set<string> };
     sidebar.openProjectsMenu();
     row("projects-menu-expand-all").fire("click");
@@ -3452,8 +3459,8 @@ test("Expand all expands every project and Collapse all still collapses them", (
   });
 });
 
-test("Sort by name rewrites the manual order once through the menu", () => {
-  withHeaderEnv(({ sidebar, row }) => {
+test("Sort by name rewrites the manual order once through the menu", async () => {
+  await withHeaderEnv(async ({ sidebar, row }) => {
     const state = sidebar as unknown as { projectOrder: string[] | null };
     state.projectOrder = ["p1", "p2"];
     sidebar.openProjectsMenu();
@@ -3462,8 +3469,8 @@ test("Sort by name rewrites the manual order once through the menu", () => {
   });
 });
 
-test("the header menu names the project in context as the New session target, else the first", () => {
-  withHeaderEnv(({ sidebar, lastHtml }) => {
+test("the header menu names the project in context as the New session target, else the first", async () => {
+  await withHeaderEnv(async ({ sidebar, lastHtml }) => {
     // The row shows no caption naming the target — that moved to the dialog —
     // so the resolved target is read from the row's hint, which still names it.
     sidebar.openProjectsMenu();
@@ -3476,8 +3483,8 @@ test("the header menu names the project in context as the New session target, el
   });
 });
 
-test("arrow keys walk the menu rows in order and wrap at both ends", () => {
-  withHeaderEnv(({ sidebar, rowEls, focused, fireDocument }) => {
+test("arrow keys walk the menu rows in order and wrap at both ends", async () => {
+  await withHeaderEnv(async ({ sidebar, rowEls, focused, fireDocument }) => {
     sidebar.openProjectsMenu();
     const rows = rowEls();
     assert.equal(rows.length, 5, "the menu carries five rows");
@@ -3497,8 +3504,8 @@ test("arrow keys walk the menu rows in order and wrap at both ends", () => {
   });
 });
 
-test("Tab stays inside the open menu instead of walking out to the page", () => {
-  withHeaderEnv(({ sidebar, rowEls, focused, fireDocument }) => {
+test("Tab stays inside the open menu instead of walking out to the page", async () => {
+  await withHeaderEnv(async ({ sidebar, rowEls, focused, fireDocument }) => {
     sidebar.openProjectsMenu();
     const rows = new Set(rowEls());
     let prevented = 0;
@@ -3514,8 +3521,8 @@ test("Tab stays inside the open menu instead of walking out to the page", () => 
   });
 });
 
-test("Escape closes the menu from anywhere and restores focus to the trigger", () => {
-  withHeaderEnv(({ sidebar, anchor, menu, focused, fireDocument }) => {
+test("Escape closes the menu from anywhere and restores focus to the trigger", async () => {
+  await withHeaderEnv(async ({ sidebar, anchor, menu, focused, fireDocument }) => {
     sidebar.openProjectsMenu();
     // The keydown listener is on the document, not the menu, so Escape
     // still lands with focus nowhere near a menu row.
@@ -3526,8 +3533,8 @@ test("Escape closes the menu from anywhere and restores focus to the trigger", (
   });
 });
 
-test("closing the menu releases its document and window listeners", () => {
-  withHeaderEnv(({ sidebar, fireDocument, fireWindow }) => {
+test("closing the menu releases its document and window listeners", async () => {
+  await withHeaderEnv(async ({ sidebar, fireDocument, fireWindow }) => {
     sidebar.openProjectsMenu();
     fireDocument("keydown", { key: "Escape", preventDefault() {} });
     let closedAgain = false;
@@ -3541,8 +3548,8 @@ test("closing the menu releases its document and window listeners", () => {
   });
 });
 
-test("a resize after the render detached the trigger closes the menu safely", () => {
-  withHeaderEnv(({ sidebar, anchor, menu, focused, fireWindow, raf }) => {
+test("a resize after the render detached the trigger closes the menu safely", async () => {
+  await withHeaderEnv(async ({ sidebar, anchor, menu, focused, fireWindow, raf }) => {
     sidebar.openProjectsMenu();
     raf.at(-1)!();
     anchor.isConnected = false;
@@ -3553,8 +3560,8 @@ test("a resize after the render detached the trigger closes the menu safely", ()
   });
 });
 
-test("New session with no projects closes to the trigger instead of dropping focus", () => {
-  withHeaderEnv(({ sidebar, anchor, menu, row, focused }) => {
+test("New session with no projects closes to the trigger instead of dropping focus", async () => {
+  await withHeaderEnv(async ({ sidebar, anchor, menu, row, focused }) => {
     const internals = sidebar as unknown as {
       model: { groups: ProjectWithSessions[] };
       newSessionProject: string | null;

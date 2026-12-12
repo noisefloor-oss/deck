@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,12 +7,21 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+// The follower can read while the test or fake CLI changes the inbox.
+// Publish a complete snapshot so a reader never parses an empty file.
+async function writeInbox(root, inbox) {
+  const file = path.join(root, "inbox.json");
+  const next = `${file}.next`;
+  await writeFile(next, JSON.stringify(inbox));
+  await rename(next, file);
+}
+
 // A stand-in for the a2a CLI: records every invocation, answers `inbox` from
 // a fixture file, and succeeds on everything else.
 async function fakeA2A(root, inbox) {
   const capture = path.join(root, "calls.jsonl");
   const helper = path.join(root, "a2a.py");
-  await writeFile(path.join(root, "inbox.json"), JSON.stringify(inbox));
+  await writeInbox(root, inbox);
   await writeFile(
     helper,
     [
@@ -44,8 +53,13 @@ async function fakeA2A(root, inbox) {
       "if args[:1] == ['mark-read']:",
       "    if os.path.exists(os.environ['A2A_TEST_ACK_FAILS']):",
       "        sys.exit(1)",
-      "    kept = [e for e in json.load(open(os.environ['A2A_TEST_INBOX'])) if e['id'] not in args[1:]]",
-      "    json.dump(kept, open(os.environ['A2A_TEST_INBOX'], 'w'))",
+      "    inbox = os.environ['A2A_TEST_INBOX']",
+      "    with open(inbox, encoding='utf-8') as stream:",
+      "        kept = [e for e in json.load(stream) if e['id'] not in args[1:]]",
+      "    pending = f'{inbox}.{os.getpid()}.next'",
+      "    with open(pending, 'w', encoding='utf-8') as stream:",
+      "        json.dump(kept, stream)",
+      "    os.replace(pending, inbox)",
     ].join("\n"),
   );
   return { helper, capture };
@@ -187,7 +201,7 @@ test("a stale gap peek never re-submits a box the follower already handed off", 
     assert.deepEqual((await calls()).filter((c) => c.args[0] === "mark-read").at(-1).args, ["mark-read", "evt_9"]);
     // A gap peek's snapshot may predate the acknowledgement and list the box
     // again; the delivery history must refuse a second hand-off.
-    await writeFile(process.env.A2A_TEST_INBOX, JSON.stringify([box]));
+    await writeInbox(root, [box]);
     assert.equal(await poll(), false, "the stale snapshot submits nothing");
     assert.equal(requests.length, 1);
     await emit({ event: { type: "session.deleted", properties: { sessionID: "ses_1" } } });
@@ -206,7 +220,7 @@ test("a session error interrupts following but later idle still delivers", async
     const alive = () => { try { process.kill(followerPid, 0); return true; } catch { return false; } };
     await emit({ event: { type: "session.error", properties: { sessionID: "ses_1" } } });
     await until(async () => !alive(), "the errored session's follower child exited");
-    await writeFile(process.env.A2A_TEST_INBOX, JSON.stringify([{ id: "evt_8", from_agent: "bob", correlation_id: "chat-8", type: "chat.message", body: "after the error", scope: "chat-8|m" }]));
+    await writeInbox(root, [{ id: "evt_8", from_agent: "bob", correlation_id: "chat-8", type: "chat.message", body: "after the error", scope: "chat-8|m" }]);
     await emit({ event: { type: "session.idle", properties: { sessionID: "ses_1" } } });
     await until(() => requests.length > 0, "delivery after recovery");
     assert.match(requests[0].body.parts[0].text, /bob \(chat-8\): after the error/);
@@ -260,7 +274,7 @@ test("an unverified or unreadable record is never delivered nor acknowledged", a
   assert.doesNotMatch(requests[0].body.parts[0].text, /closed|refused|does not open/);
   assert.deepEqual((await calls()).filter((c) => c.args[0] === "mark-read").map((c) => c.args), [["mark-read", "evt_ok"]]);
   // Only diagnostics left: no hand-off and no acknowledgement, poll after poll.
-  await writeFile(path.join(root, "inbox.json"), JSON.stringify(inbox.slice(0, 2)));
+  await writeInbox(root, inbox.slice(0, 2));
   const before = (await calls()).length;
   assert.equal(await poll(), false);
   assert.equal(await poll(), false);
@@ -279,7 +293,7 @@ test("the same box under another relay row is one hand-off, and its acknowledgem
   assert.equal(requests.length, 1);
   // The fold now keeps an identical copy of the box under a new row; the
   // acknowledgement is still outstanding.
-  await writeFile(path.join(root, "inbox.json"), JSON.stringify([{ ...inbox[0], id: "evt_copy" }]));
+  await writeInbox(root, [{ ...inbox[0], id: "evt_copy" }]);
   assert.equal(await poll(), false, "no second hand-off for the same box");
   assert.equal(requests.length, 1);
   await rm(process.env.A2A_TEST_ACK_FAILS, { force: true });
@@ -353,7 +367,7 @@ test("a rebuilt plugin reconciles the persisted attempts instead of submitting a
   // A gap peek whose snapshot was captured before that acknowledgement
   // still lists the box, and the journal entry is gone: the reconciled
   // scope must be refused, not submitted as if it were new mail.
-  await writeFile(path.join(root, "inbox.json"), JSON.stringify(inbox));
+  await writeInbox(root, inbox);
   assert.equal(await second.poll(), false, "a stale snapshot never re-submits a reconciled box");
   assert.equal(shared.requests.length, 1, "no submission for the reconciled box");
 });

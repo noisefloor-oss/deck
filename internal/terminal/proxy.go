@@ -946,6 +946,8 @@ func (p *Proxy) rejectWrite(current *attachment, out chan<- ServerFrame,
 // reason. Messages carry no internal detail.
 func writeRejectionMessage(err error) string {
 	switch {
+	case errors.Is(err, lease.ErrNotFound):
+		return "the session was recovered; you can reconnect"
 	case errors.Is(err, lease.ErrNotHeld), errors.Is(err, lease.ErrStaleToken):
 		return "this browser no longer controls the session"
 	case errors.Is(err, ErrTargetIdentityMismatch):
@@ -965,8 +967,11 @@ func writeRejectionMessage(err error) string {
 func (p *Proxy) closeFenced(out chan<- ServerFrame, cancel context.CancelFunc,
 	log zerolog.Logger, err error) {
 	code, message := CodeFenced, "another browser has taken control of this session"
-	if errors.Is(err, lease.ErrExpired) {
+	switch {
+	case errors.Is(err, lease.ErrExpired):
 		code, message = CodeLeaseExpired, "this browser's session lease timed out"
+	case errors.Is(err, lease.ErrNotFound):
+		code, message = CodeLeaseLost, "the session was recovered; you can reconnect"
 	}
 	log.Info().Err(err).Str("code", code).Msg("controller lost the lease; closing attachment")
 	p.queue(out, ServerFrame{Type: TypeError, Code: code, Message: message}, cancel, log)

@@ -106,9 +106,10 @@ export class AssetsPanel {
     if (focused !== null) {
       const target = this.container.querySelector<HTMLElement>(focused);
       target?.focus({ preventScroll: true });
-      if (document.activeElement !== target && (focused === "[data-assets-select-all]" || focused === "[data-assets-clear]")) {
-        this.container.querySelector<HTMLElement>("[data-assets-select-all]:enabled, [data-assets-clear]:enabled")
-          ?.focus({ preventScroll: true });
+      if (document.activeElement !== target) {
+        const fallback = this.container.querySelector<HTMLElement>("[data-assets-select-all]:enabled, [data-assets-clear]:enabled, [data-assets-delete]:not([disabled])")
+          ?? this.container.querySelector<HTMLElement>("[data-assets-rescan]");
+        fallback?.focus({ preventScroll: true });
       }
     }
     this.bind();

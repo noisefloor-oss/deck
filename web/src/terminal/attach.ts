@@ -233,6 +233,9 @@ export class AgentTerminal {
       onLeaseExpired: (message) => {
         if (attachmentEnded()) this.callbacks.onLeaseExpired?.(message);
       },
+      onLeaseLost: (message) => {
+        if (attachmentEnded()) this.callbacks.onLeaseLost?.(message);
+      },
       onFenced: (message) => {
         if (attachmentEnded()) this.callbacks.onFenced?.(message);
       },
