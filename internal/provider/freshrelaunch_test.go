@@ -65,8 +65,8 @@ func freshRelaunchCases() []freshRelaunchCase {
 			wantPaths:   []string{"~/.cursor"},
 			wantIdentity: ExecutableIdentity{
 				Interpreted:     true,
-				ExpectedProcExe: "/opt/cursor-agent/2026.12.10-bbb5732/dist-package/node",
-				LaunchTarget:    "/opt/cursor-agent/2026.12.10-bbb5732/dist-package/index.js",
+				ExpectedProcExe: "/opt/cursor-agent/2026.12.15-99da7c2/dist-package/node",
+				LaunchTarget:    "/opt/cursor-agent/2026.12.15-99da7c2/dist-package/index.js",
 				ObservedCmdline: "/usr/local/bin/cursor-agent --use-system-ca",
 			},
 		},

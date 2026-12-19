@@ -19,11 +19,11 @@ func TestClaudeProviderProfileGolden(t *testing.T) {
 	var wantJSON, wantDigest string
 	switch runtime.GOARCH {
 	case "amd64":
-		wantJSON = `{"schema":"noisedeck.provider-profile.v1","provider":"claude","descriptor_revision":"claude-assigned-identity.v1","tested_version":"2.1.346","runtime_relative_executable":"usr/local/bin/claude","executable_sha256":"b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06"}`
-		wantDigest = "473a49dda33fd87c35b036bb4ef337b0d8f94b29fbc88100b047a64435ae3151"
+		wantJSON = `{"schema":"noisedeck.provider-profile.v1","provider":"claude","descriptor_revision":"claude-assigned-identity.v1","tested_version":"2.1.352","runtime_relative_executable":"usr/local/bin/claude","executable_sha256":"8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa"}`
+		wantDigest = "ed5ccee3ba810483a22b28d92bb7eb094cd1b98c52b055a2e65d30980d8697cc"
 	case "arm64":
-		wantJSON = `{"schema":"noisedeck.provider-profile.v1","provider":"claude","descriptor_revision":"claude-assigned-identity.v1","tested_version":"2.1.346","runtime_relative_executable":"usr/local/bin/claude","executable_sha256":"da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb"}`
-		wantDigest = "e3ed0b2b09261f86863c4e5692f9c58a35506d53be799ea31e786de58310f26c"
+		wantJSON = `{"schema":"noisedeck.provider-profile.v1","provider":"claude","descriptor_revision":"claude-assigned-identity.v1","tested_version":"2.1.352","runtime_relative_executable":"usr/local/bin/claude","executable_sha256":"c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588"}`
+		wantDigest = "be96128c459ce36505c3aabb9e32e05c41d436315f5da99262f31c56ea2fe902"
 	default:
 		t.Fatalf("unsupported test architecture %s", runtime.GOARCH)
 	}

@@ -234,3 +234,9 @@ esac
 		})
 	}
 }
+
+func TestLiveSessionComponent(t *testing.T) {
+	if out, err := exec.Command("python3", "-B", "test_deck_component.py").CombinedOutput(); err != nil {
+		t.Fatalf("session component selection: %v\n%s", err, out)
+	}
+}

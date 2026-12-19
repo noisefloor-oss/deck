@@ -1,6 +1,6 @@
 // The Taskmaster panel's DOM shell: renders a TaskmasterPanelModel into
-// the docked Tasks panel and forwards its events. All state lives in the
-// model (and ultimately on the server); this file only draws and listens.
+// the docked Tasks panel and forwards its events. The model owns task data.
+// The shell owns display preferences like the board sort order.
 //
 // Layout is the tasks board: a chrome-bar header, a
 // toolbar (search · sort segments · filters), three unboxed desktop
@@ -35,6 +35,19 @@ import {
   type BoardSortKey,
   type TaskmasterPanelModel,
 } from "./taskmaster-panel.ts";
+
+const sortStorageKey = "noisedeck.tasks.sort";
+
+function readBoardSort(): { key: BoardSortKey; desc: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sortStorageKey) ?? "null");
+    const key = saved?.key;
+    if ((key === "id" || key === "priority" || key === "status") && typeof saved.desc === "boolean") {
+      return { key, desc: saved.desc };
+    }
+  } catch { /* Storage may be blocked or contain invalid JSON. */ }
+  return { key: "id", desc: false };
+}
 
 // One scheduler owns both live canonical refreshes and generation polls.
 // Active generation uses a 2s cadence; an idle board uses a quieter bound
@@ -117,8 +130,7 @@ export class TaskmasterPanel {
   };
   // Toolbar state (display-only; the canonical order never mutates).
   private searchQuery = "";
-  private sortKey: BoardSortKey = "id";
-  private sortDesc = false;
+  private sort = readBoardSort();
   private filtersOpen = false;
   private hiddenPriorities = new Set<string>();
   // pickedFile holds the user's selection inside the add-PRD flow; the
@@ -319,7 +331,7 @@ export class TaskmasterPanel {
     const columns = kanbanColumns(this.model.tags);
     const done = new Set(columns[2]![1].map((task) => taskID(task.id)));
     return columns.map(([title, tasks]) => {
-      const shown = boardTasks(tasks, this.searchQuery, priorities, this.sortKey, this.sortDesc)
+      const shown = boardTasks(tasks, this.searchQuery, priorities, this.sort.key, this.sort.desc)
         .filter((task) => {
           if (!mobile || this.mobileShow === "all") return true;
           const ready = (task.dependencies ?? []).every((id) => {
@@ -395,8 +407,8 @@ export class TaskmasterPanel {
   // as one system. The row wraps at narrow widths.
   private renderToolbar(): string {
     const seg = (key: BoardSortKey, label: string, field: string): string => {
-      const active = this.sortKey === key;
-      const arrow = active ? (this.sortDesc ? " ↓" : " ↑") : "";
+      const active = this.sort.key === key;
+      const arrow = active ? (this.sort.desc ? " ↓" : " ↑") : "";
       return `<button type="button" data-tm-sort="${key}" aria-pressed="${active}" data-hint="${hints.sortTasks(field)}"
           class="tab${active ? " tab-selected" : ""}">${label}${arrow}</button>`;
     };
@@ -670,6 +682,15 @@ export class TaskmasterPanel {
     });
   }
 
+  private selectSort(key: BoardSortKey): void {
+    this.promoteLastAdded = false;
+    this.sort = { key, desc: key === this.sort.key && !this.sort.desc };
+    try {
+      localStorage.setItem(sortStorageKey, JSON.stringify(this.sort));
+    } catch { /* Keep the current sort in memory when storage is unavailable. */ }
+    this.render();
+  }
+
   private bindToolbar(): void {
     this.container.querySelector("[data-tm-mobile-search-cancel]")?.addEventListener("click", () => {
       this.mobileSearchOpen = false;
@@ -686,14 +707,7 @@ export class TaskmasterPanel {
     });
     for (const btn of this.container.querySelectorAll<HTMLButtonElement>("[data-tm-sort]")) {
       btn.addEventListener("click", () => {
-        const key = btn.dataset.tmSort as BoardSortKey;
-        this.promoteLastAdded = false;
-        if (key === this.sortKey) this.sortDesc = !this.sortDesc;
-        else {
-          this.sortKey = key;
-          this.sortDesc = false;
-        }
-        this.render();
+        this.selectSort(btn.dataset.tmSort as BoardSortKey);
       });
     }
     this.container.querySelector("[data-tm-filters]")?.addEventListener("click", () => {
@@ -974,8 +988,8 @@ export class TaskmasterPanel {
       this.model.generating,
       this.model.addError,
       this.model.adding,
-      this.sortKey,
-      this.sortDesc,
+      this.sort.key,
+      this.sort.desc,
     ]);
   }
 
@@ -1044,10 +1058,10 @@ export class TaskmasterPanel {
     const segment = (name: string, value: string, pressed: boolean, attr: string): string =>
       `<button type="button" ${attr}="${value}" aria-pressed="${pressed}" class="tm-segment">${name}</button>`;
     const sortSegment = (name: string, value: BoardSortKey): string => {
-      const direction = this.sortKey === value && this.sortDesc
+      const direction = this.sort.key === value && this.sort.desc
         ? `<span data-tm-mobile-sort-direction aria-hidden="true"> ↓</span>`
         : "";
-      return segment(`${name}${direction}`, value, this.sortKey === value, "data-tm-mobile-sort");
+      return segment(`${name}${direction}`, value, this.sort.key === value, "data-tm-mobile-sort");
     };
     return `
       <div data-tm-sheet data-tm-board-options-modal role="dialog" aria-modal="true" aria-label="Board options" class="dialog">
@@ -1079,11 +1093,8 @@ export class TaskmasterPanel {
     if (!this.boardOptionsOpen || host === null) return;
     for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-mobile-sort]")) {
       button.addEventListener("click", () => {
-        this.sortKey = button.dataset.tmMobileSort as BoardSortKey;
-        this.promoteLastAdded = false;
-        this.sortDesc = false;
         this.boardOptionsOpen = false;
-        this.render();
+        this.selectSort(button.dataset.tmMobileSort as BoardSortKey);
       });
     }
     for (const button of host.querySelectorAll<HTMLButtonElement>("[data-tm-mobile-show]")) {

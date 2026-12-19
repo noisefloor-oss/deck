@@ -17,14 +17,50 @@ type bumpQueueSnapshot struct {
 	MergeCommit *struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"`
-	Entry *struct{ ID string } `json:"mergeQueueEntry"`
+	Entry         *struct{ ID string } `json:"mergeQueueEntry"`
+	TimelineItems struct {
+		Nodes []queueEvent
+	}
+	Removals struct {
+		Nodes []queueEvent
+	}
 }
 
-const bumpQueueQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){ref(qualifiedName:"refs/heads/main"){target{oid}} pullRequest(number:$number){id headRefOid state mergeCommit{oid} mergeQueueEntry{id}}}}`
+type queueEvent struct {
+	Kind   string `json:"__typename"`
+	Commit struct{ OID string }
+	Reason string
+}
+
+// Only a confirmed first failure of this head can lead to a branch
+// refresh. A missing entry by itself could be a lost admission response
+// or a deliberate removal. A second failure needs human investigation.
+func (q bumpQueueSnapshot) failedQueueChecks() bool {
+	events := q.TimelineItems.Nodes
+	return len(q.Removals.Nodes) == 1 && q.Removals.Nodes[0].Kind == "RemovedFromMergeQueueEvent" &&
+		len(events) == 3 && events[0].Kind == "PullRequestCommit" && events[0].Commit.OID == q.Head &&
+		events[1].Kind == "AddedToMergeQueueEvent" &&
+		events[2].Kind == "RemovedFromMergeQueueEvent" && events[2].Reason == "failed_checks"
+}
+
+const bumpQueueQuery = `query($owner:String!,$name:String!,$number:Int!,$history:Boolean!){
+  repository(owner:$owner,name:$name){
+    ref(qualifiedName:"refs/heads/main"){target{oid}}
+    pullRequest(number:$number){
+      id headRefOid state mergeCommit{oid} mergeQueueEntry{id}
+      removals:timelineItems(last:2,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) @include(if:$history){
+        nodes{__typename}
+      }
+      timelineItems(last:3,itemTypes:[PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]) @include(if:$history){
+        nodes{__typename ... on PullRequestCommit{commit{oid}} ... on RemovedFromMergeQueueEvent{reason}}
+      }
+    }
+  }
+}`
 
 // ReadReviewSnapshot selects the same live main ref for review and settlement.
 func ReadReviewSnapshot(ctx context.Context, gh GH, repo string, number int) (ReviewSnapshot, error) {
-	q, err := readBumpQueue(ctx, gh, repo, number)
+	q, err := readBumpQueue(ctx, gh, repo, number, false)
 	if err != nil {
 		return ReviewSnapshot{}, err
 	}
@@ -32,12 +68,12 @@ func ReadReviewSnapshot(ctx context.Context, gh GH, repo string, number int) (Re
 	return s, s.validate()
 }
 
-func readBumpQueue(ctx context.Context, gh GH, repo string, number int) (bumpQueueSnapshot, error) {
+func readBumpQueue(ctx context.Context, gh GH, repo string, number int, history bool) (bumpQueueSnapshot, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok {
 		return bumpQueueSnapshot{}, errors.New("repository must be owner/name")
 	}
-	raw, err := gh(ctx, "api", "graphql", "-f", "query="+bumpQueueQuery, "-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(number))
+	raw, err := gh(ctx, "api", "graphql", "-f", "query="+bumpQueueQuery, "-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(number), "-F", "history="+strconv.FormatBool(history))
 	if err != nil {
 		return bumpQueueSnapshot{}, err
 	}
@@ -70,7 +106,7 @@ func readBumpQueue(ctx context.Context, gh GH, repo string, number int) (bumpQue
 }
 
 func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullRequest, d Decision) (Decision, string, error) {
-	q, err := readBumpQueue(ctx, gh, repo, pr.Number)
+	q, err := readBumpQueue(ctx, gh, repo, pr.Number, false)
 	if err != nil {
 		return d, "", err
 	}
@@ -84,14 +120,17 @@ func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullR
 	if prior {
 		// The queue entry can disappear as GitHub finishes the merge.
 		// Refresh the PR after reading the intent before escalating.
-		q, err = readBumpQueue(ctx, gh, repo, pr.Number)
+		q, err = readBumpQueue(ctx, gh, repo, pr.Number, true)
 		if err != nil {
 			return d, "", err
 		}
-		if !observeQueueDecision(&d, q) {
-			d.Action, d.Reason = ActionHandOff, "a recorded queue submission is no longer queued; a person must reconcile it"
+		if observeQueueDecision(&d, q) {
+			return d, q.Base, nil
 		}
-		return d, q.Base, nil
+		if d.Action == ActionWait || !q.failedQueueChecks() {
+			d.Action, d.Reason = ActionHandOff, "a recorded queue submission is no longer queued; a person must reconcile it"
+			return d, q.Base, nil
+		}
 	}
 	if d.Action == ActionWait {
 		return d, q.Base, nil
@@ -111,6 +150,13 @@ func prepareQueueDecision(ctx context.Context, gh GH, repo, bot string, pr pullR
 	}
 	if *comparison.Behind > 0 {
 		d.Action, d.Reason = ActionUpdateBranch, "main moved; refresh the branch before a new review"
+		if prior {
+			d.Reason = "queue checks failed and main moved; refresh once for fresh CI and review"
+		}
+		return d, q.Base, nil
+	}
+	if prior {
+		d.Action, d.Reason = ActionHandOff, "queue checks failed on the current base; a person must reconcile it"
 		return d, q.Base, nil
 	}
 	if d.Action == ActionMerge && !bumpReviewPins(pr, bot, q.Base) {
@@ -167,7 +213,7 @@ type bumpQueueResult struct {
 }
 
 func enqueueBump(ctx context.Context, gh GH, repo string, pr pullRequest, base string) (bumpQueueResult, error) {
-	q, err := readBumpQueue(ctx, gh, repo, pr.Number)
+	q, err := readBumpQueue(ctx, gh, repo, pr.Number, false)
 	if err != nil {
 		return bumpQueueResult{}, err
 	}

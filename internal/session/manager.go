@@ -417,7 +417,7 @@ func (m *Manager) create(ctx context.Context, spec CreateSpec,
 		return nil, errors.Join(tempErr, revokeErr, rowErr)
 	}
 	if tempDir != "" {
-		extraEnv = append(extraEnv, "TMPDIR="+tempDir)
+		extraEnv = append(extraEnv, temporaryEnvironment(tempDir)...)
 	}
 	extraEnv = append(extraEnv, hookDiagnosticsEnvironment(tempDir)...)
 	if hookErr := writeProvisionedHookSettings(desc, launchSpec.HookSettingsPath); hookErr != nil {
@@ -659,6 +659,15 @@ func launchArgv(desc provider.Descriptor, argv []string, term string, extraEnv [
 		wrapped = append(wrapped, assignment)
 	}
 	wrapped = append(wrapped, extraEnv...)
+	// Native login supplies its own PATH for Codex and Pi. Apply the session
+	// tools after that override or non-login shells run the bundled binaries.
+	if os.Getenv("NOISEDECK_SESSION_TOOLS") == "1" {
+		for i, assignment := range wrapped {
+			if path, ok := strings.CutPrefix(assignment, "PATH="); ok {
+				wrapped[i] = "PATH=/opt/deck-session/bin:" + path
+			}
+		}
+	}
 	return append(wrapped, argv...)
 }
 

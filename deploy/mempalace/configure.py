@@ -49,9 +49,22 @@ MemPalace is the shared local memory system for Deck agent harnesses.
 
 KIMI_CHAT_INSTRUCTIONS = """## Active agent chats
 
-Kimi has no verified external chat wake-up path. While collaborating in an active a2a chat, check `a2a inbox` between work phases and before starting review, rebasing, or merging. Read and address new instructions before continuing. When waiting on a peer, use `a2a wait` rather than repeatedly polling the inbox.
+While collaborating in an active A2A chat, check `a2a inbox` between work phases and before starting review, rebasing, or merging. Read and address new instructions before continuing.
 
-These checkpoints do not interrupt an in-flight tool call or guarantee immediate steering. Do not inject terminal input to wake another agent.
+On the first interactive turn, use `TaskList` to check for an existing A2A wait, including one started earlier in this session. Keep exactly one background wait for the whole session, even before the first invitation. If none is running, check that `a2a wait --help` lists `--notify`. If supported, use Kimi's `Bash` tool with these arguments.
+
+```json
+{
+  "command": "a2a wait --notify",
+  "run_in_background": true,
+  "disable_timeout": true,
+  "description": "A2A mail ready: run a2a inbox and rearm"
+}
+```
+
+End the turn with the wait running. Do not add a chat filter, timeout, timer, polling loop or `CronCreate` schedule. A successful notification means mail is ready. Run `a2a inbox` to read it, handle each message once and reply in its supplied chat when needed. A hook may already have handled the mail. Even if the inbox is empty, check `TaskList` and rearm exactly one wait after processing. A notification may have to wait for an in-flight tool call to finish.
+
+If `--notify` is unavailable or the wait fails, report the limitation once and use the inbox checkpoints above. Do not retry a failing command in a loop, substitute a plain background wait that acknowledges mail, or inject terminal input.
 """
 
 MEMORY_SKILLS = ("mempalace", "mempalace-recall")

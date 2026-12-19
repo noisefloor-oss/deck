@@ -588,7 +588,7 @@ func (m *Manager) recoverAdmitted(ctx context.Context, id, suppliedWorkDir strin
 	}
 	tempReady = tempDir != ""
 	if tempReady {
-		extraEnv = append(extraEnv, "TMPDIR="+tempDir)
+		extraEnv = append(extraEnv, temporaryEnvironment(tempDir)...)
 	}
 	extraEnv = append(extraEnv, hookDiagnosticsEnvironment(tempDir)...)
 	if hookErr := writeProvisionedHookSettings(desc, hookSettingsPath); hookErr != nil {

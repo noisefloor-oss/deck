@@ -6,19 +6,19 @@ ARG NOISE_VISUAL_DIFF_REF=7c152e65d8bd3c8225e89cb1de1b083ff6db4737
 ARG NOISE_VISUAL_DIFF_VERSION=0.14.4
 ARG NOISE_SDLC_REF=b34149d25f6ca679277c710b2eab1216c65b1a3b
 ARG NOISE_SDLC_VERSION=0.5.0
-ARG NOISE_A2A_REF=6fc03c0760dff1808a0cbb9e7ace1e5309185362
-ARG NOISE_A2A_VERSION=0.2.7
+ARG NOISE_A2A_REF=01b36902aaf2f45df738c88f8a0e9b05f2edcb12
+ARG NOISE_A2A_VERSION=0.2.9
 
-ARG KIMI_VERSION=2.10.0
+ARG KIMI_VERSION=2.10.1
 ARG OPENCODE_VERSION=1.19.6
-ARG COMMAND_CODE_VERSION=1.96.1
+ARG COMMAND_CODE_VERSION=1.100.0
 # Lift this pin once Command Code accepts named-only semantic-conventions exports.
 # Until then 1.44 makes it fail before even --version.
 ARG COMMAND_CODE_SEMCONV_VERSION=1.43.0
-ARG CLINE_VERSION=3.0.76
-ARG KILO_VERSION=7.8.40
-ARG QWEN_VERSION=0.29.10
-ARG CRUSH_VERSION=1.0.0
+ARG CLINE_VERSION=3.0.77
+ARG KILO_VERSION=7.9.0
+ARG QWEN_VERSION=0.30.6
+ARG CRUSH_VERSION=1.1.0
 
 # A local named context overrides this empty input stage when fonts are supplied.
 FROM scratch AS licensed-fonts
@@ -76,14 +76,16 @@ FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e50553
 # Remove the older bundled Chromium so it cannot be selected accidentally.
 COPY --from=chrome-archive /chrome.zip /tmp/chrome.zip
 COPY deploy/ubuntu-mirror.sh /tmp/noisedeck-ubuntu-mirror.sh
-RUN sh /tmp/noisedeck-ubuntu-mirror.sh && rm /tmp/noisedeck-ubuntu-mirror.sh
 # USN-8956-1 fixes the Brotli decoder in Noble (CVE-2026-111497).
 # USN-8996-1 fixes APT package verification; disable vulnerable retries during the upgrade.
-# Refresh the installed Noble D-Bus and glibc packages from the pinned browser base.
-RUN apt-get -o Acquire::Retries=0 update \
+# Refresh Noble packages so the pinned base does not retain vulnerable OS packages.
+# Hold Node at the digest-pinned base version; NodeSource updates otherwise break the runtime version check.
+RUN sh /tmp/noisedeck-ubuntu-mirror.sh /etc/apt update \
     && apt-get -o Acquire::Retries=0 install -y --no-install-recommends apt libapt-pkg6.0t64 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 2.8.4ubuntu0.1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libapt-pkg6.0t64)" ge 2.8.4ubuntu0.1 \
+    && apt-mark hold nodejs \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends unzip libbrotli1 libc-bin libc6 \
       dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common dbus-user-session libdbus-1-3 \
     && for pkg in dbus dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common dbus-user-session libdbus-1-3; do \
@@ -115,9 +117,9 @@ RUN sed -i '\|^mozilla/emSign_ECC_Root_CA_-_G3.crt$|s|^|!|' /etc/ca-certificates
 # Chromium reads local distrust from NSS, independently of the OS CA bundle.
 # APT is build-only in this immutable browser and is removed after NSS setup.
 COPY deploy/distrusted-emudhra-g3.crt /opt/noise-browser/distrusted-emudhra-g3.crt
-RUN apt-get update \
+RUN sh /tmp/noisedeck-ubuntu-mirror.sh /etc/apt update \
     && apt-get install -y --no-install-recommends libnss3-tools \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /tmp/noisedeck-ubuntu-mirror.sh \
     && test "$(openssl x509 -in /opt/noise-browser/distrusted-emudhra-g3.crt -outform DER | sha256sum | cut -d ' ' -f 1)" = "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b" \
     && mkdir -p "/opt/noise-browser/nssdb" \
     && certutil -N --empty-password -d "sql:/opt/noise-browser/nssdb" \
@@ -624,13 +626,13 @@ FROM core AS slim
 ARG TARGETARCH
 ARG NOISEDECK_RUNTIME_UID=1026
 ARG NOISEDECK_RUNTIME_GID=100
-ARG CLAUDE_CODE_VERSION=2.1.346
-ARG CLAUDE_BINARY_SHA256_AMD64=b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06
-ARG CLAUDE_BINARY_SHA256_ARM64=da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb
+ARG CLAUDE_CODE_VERSION=2.1.352
+ARG CLAUDE_BINARY_SHA256_AMD64=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
+ARG CLAUDE_BINARY_SHA256_ARM64=c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588
 # These are the exact artifacts shipped by the image. Each descriptor's
 # comments record the last behavioral measurement for that provider, which is
 # not always the version pinned here.
-ARG CODEX_VERSION=0.177.3
+ARG CODEX_VERSION=0.179.0
 
 USER root
 ENV HOME=/root
@@ -701,19 +703,19 @@ ARG QWEN_VERSION
 ARG MIMO_VERSION=0.1.18
 ARG MIMO_SHA256_AMD64=ffbf03d12028d3989a6b61ad74e0f5751e85b114cf70c2a16a5712c298d1bb7d
 ARG MIMO_SHA256_ARM64=ff608a85492584889a00e036c883fae6b9fab5a86582ef108b38a136de7c4bf7
-ARG QODER_VERSION=1.1.111
-ARG CURSOR_AGENT_VERSION=2026.12.10-bbb5732
-ARG CURSOR_AGENT_SHA256_AMD64=05cc4609d415b89d2ef087739d98c08c1cef8e01f96ffaf8ead766bab7794df5
-ARG CURSOR_AGENT_SHA256_ARM64=867102a8c063f1dff9333c443eb7f04a4c3a446bae9a4f03227d63afa70395cc
-ARG GROK_VERSION=1.0.106
+ARG QODER_VERSION=1.2.1
+ARG CURSOR_AGENT_VERSION=2026.12.15-99da7c2
+ARG CURSOR_AGENT_SHA256_AMD64=af67770ce88e20bd9271acf9f72f2b734aa8a1b4d2d3b557691358ced1c46343
+ARG CURSOR_AGENT_SHA256_ARM64=9a0046ecf1269b3f58e2254ac2329f2694e40c6ecc1829434597f0bf8bf37c3c
+ARG GROK_VERSION=1.0.112
 # Oh My Pi 18.13.3 requires Bun 1.4.4 or later.
 ARG BUN_VERSION=1.4.4
-ARG OMP_VERSION=19.5.1
+ARG OMP_VERSION=19.8.2
 ARG CRUSH_VERSION
 ARG PI_VERSION=1.10.0
-ARG DEVIN_VERSION=3000.17.16
-ARG DEVIN_SHA256_AMD64=5cba0c2d804949ef864fc6933efd61fddfd0b413fbc4d66e8c9a966895f6b9f1
-ARG DEVIN_SHA256_ARM64=1e79ca5f3ecb7d122c701d26d5dfd61fa43d1d5e831e83c6726c5e2a0f997cde
+ARG DEVIN_VERSION=3000.17.20
+ARG DEVIN_SHA256_AMD64=a78743a1469192f4d747a6bda4b20781b86d1c7820a4f85012eccb0e11edec18
+ARG DEVIN_SHA256_ARM64=5d029c66ba12c87b300fb3b5b1635959a1afde421f2e7925d2857cf770a63125
 
 USER root
 ENV HOME=/root
@@ -930,6 +932,16 @@ RUN case "${TARGETARCH}" in \
 COPY --from=a2a-build /out/a2a /usr/local/bin/a2a
 ARG NOISE_A2A_VERSION
 RUN test "$(a2a --version)" = "a2a ${NOISE_A2A_VERSION}" && chmod 0555 /usr/local/bin/a2a
+
+# Login shells reset PATH in /etc/profile. Keep the same session commands
+# available to interactive shells, provider subprocesses and managed hooks.
+COPY --chmod=0555 deploy/deck-component /usr/local/bin/deck-component
+RUN mkdir -p /opt/deck-session/bin \
+    && for tool in a2a noise noise-tasks; do \
+         ln -s /usr/local/bin/deck-component "/opt/deck-session/bin/$tool"; \
+       done \
+    && echo 'if [ -n "${NOISEDECK_COMPONENT_DIR:-}" ]; then export PATH="/opt/deck-session/bin:$PATH"; fi' > /etc/profile.d/deck-component.sh
+ENV NOISEDECK_SESSION_TOOLS=1
 
 # Restore the runtime identity and home the slim image established, so the
 # full image's final configuration is the slim image's: same user, same HOME,

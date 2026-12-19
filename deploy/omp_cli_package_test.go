@@ -15,7 +15,7 @@ func TestDockerfileInstallsPinnedOmpCLI(t *testing.T) {
 	body := string(raw)
 	for _, required := range []string{
 		"ARG BUN_VERSION=1.4.4",
-		"ARG OMP_VERSION=19.5.1",
+		"ARG OMP_VERSION=19.8.2",
 		"unzip",
 		"export BUN_INSTALL=/usr/local",
 		`curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"`,

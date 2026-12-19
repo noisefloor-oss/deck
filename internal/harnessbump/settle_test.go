@@ -103,7 +103,17 @@ func fakeGH(prs []map[string]any, calls *[]string) GH {
 					if pr["queued"] == true {
 						entry = map[string]any{"id": "queue-1"}
 					}
-					return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"ref": map[string]any{"target": map[string]any{"oid": base}}, "pullRequest": map[string]any{"id": "PR-" + number, "headRefOid": pr["headRefOid"], "baseRefOid": "recorded-merge-base", "state": pr["state"], "mergeCommit": pr["mergeCommit"], "mergeQueueEntry": entry}}}})
+					snapshot := map[string]any{
+						"id": "PR-" + number, "headRefOid": pr["headRefOid"], "baseRefOid": "recorded-merge-base",
+						"state": pr["state"], "mergeCommit": pr["mergeCommit"], "mergeQueueEntry": entry,
+					}
+					if strings.Contains(strings.Join(args, " "), "history=true") {
+						snapshot["timelineItems"] = map[string]any{"nodes": pr["timeline"]}
+						snapshot["removals"] = map[string]any{"nodes": pr["removals"]}
+					}
+					return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{
+						"ref": map[string]any{"target": map[string]any{"oid": base}}, "pullRequest": snapshot,
+					}}})
 				}
 			}
 			pages := threadsByPR[number]

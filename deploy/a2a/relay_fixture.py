@@ -21,13 +21,14 @@ PAGE_MAX = 500
 class Relay:
     """In-memory events plus the filters a2a's folds read through."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, chat=False) -> None:
+        self.chat = chat
         self.events: list[dict] = []
         self.n = 0
         self.lock = threading.Lock()
 
     def append(self, args: dict) -> dict:
-        if args.get("room") not in ("presence", "keys"):
+        if args.get("room") not in ("presence", "keys") and not (self.chat and args.get("room") == "chat"):
             raise ToolError("the fixture relay accepts only presence and key events")
         with self.lock:
             self.n += 1
@@ -47,6 +48,15 @@ class Relay:
             }
             self.events.append(event)
             return dict(event)
+
+    def ack(self, args: dict) -> dict:
+        with self.lock:
+            source = next((e for e in self.events if e["id"] == args["event_id"]), None)
+        if not self.chat or not source or source["room"] != "chat":
+            raise ToolError("unknown chat event")
+        return self.append(dict(args, type="event.ack", room="chat", stream=source["stream"],
+                                correlation_id=source["correlation_id"], to_agent=source["from_agent"],
+                                metadata={"ack_of": source["id"]}))
 
     def list(self, args: dict) -> list[dict]:
         with self.lock:
@@ -78,10 +88,8 @@ class ToolError(Exception):
     pass
 
 
-RELAY = Relay()
-
-
 class Handler(BaseHTTPRequestHandler):
+    relay = Relay()
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:  # silence per-request noise
@@ -94,9 +102,11 @@ class Handler(BaseHTTPRequestHandler):
             tool = request.get("params", {}).get("name", "")
             arguments = request.get("params", {}).get("arguments") or {}
             if tool == "mempalace_event_append":
-                result = {"event": RELAY.append(arguments)}
+                result = {"event": self.relay.append(arguments)}
+            elif tool == "mempalace_event_ack" and self.relay.chat:
+                result = {"event": self.relay.ack(arguments)}
             elif tool == "mempalace_event_list":
-                result = {"events": RELAY.list(arguments)}
+                result = {"events": self.relay.list(arguments)}
             else:
                 self._reply(request.get("id"), error=f"unknown tool {tool!r}")
                 return

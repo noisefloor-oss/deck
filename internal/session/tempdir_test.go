@@ -26,6 +26,7 @@ func TestGenerationTemporaryPathLeavesUnixSocketBudget(t *testing.T) {
 }
 
 func TestGenerationTemporaryDirectoryIsInheritedAndReclaimed(t *testing.T) {
+	t.Setenv("NOISEDECK_SESSION_TOOLS", "1")
 	t.Setenv("NOISEDECK_HOOK_DIAGNOSTICS", "true")
 	mgr, repo, _, projectID := newTestEnv(t, sleeperDescriptor())
 	base := t.TempDir()
@@ -53,6 +54,12 @@ func TestGenerationTemporaryDirectoryIsInheritedAndReclaimed(t *testing.T) {
 	environ, err := os.ReadFile("/proc/" + strconv.Itoa(*s.PanePID) + "/environ")
 	if err != nil {
 		t.Fatalf("read provider environment: %v", err)
+	}
+	if !bytes.Contains(environ, []byte("PATH=/opt/deck-session/bin:")) {
+		t.Fatal("session tool launchers missing from PATH")
+	}
+	if !bytes.Contains(environ, []byte("NOISEDECK_COMPONENT_DIR="+filepath.Join(tempDir, "components")+"\x00")) {
+		t.Fatal("missing component directory for this launch")
 	}
 	if !bytes.Contains(environ, []byte("TMPDIR="+tempDir+"\x00")) {
 		t.Fatalf("provider environment does not contain its exact TMPDIR")
@@ -283,6 +290,9 @@ func TestRecoveredGenerationInheritsItsOwnTemporaryDirectory(t *testing.T) {
 	environ, err := os.ReadFile("/proc/" + strconv.Itoa(*recovered.PanePID) + "/environ")
 	if err != nil {
 		t.Fatalf("read recovered provider environment: %v", err)
+	}
+	if !bytes.Contains(environ, []byte("NOISEDECK_COMPONENT_DIR="+filepath.Join(tempDir, "components")+"\x00")) {
+		t.Fatal("missing component directory for this launch")
 	}
 	if !bytes.Contains(environ, []byte("TMPDIR="+tempDir+"\x00")) {
 		t.Fatal("recovered provider environment does not contain its generation TMPDIR")

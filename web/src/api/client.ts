@@ -817,9 +817,9 @@ export class HttpApiClient implements ApiClient, FileApiClient, LaneApiClient {
     );
   }
 
-  async getSessionChats(sessionID: string): Promise<ChatLedger> {
+  async getSessionChats(sessionID: string, signal?: AbortSignal): Promise<ChatLedger> {
     return readJSON<ChatLedger>(
-      await this.get(`/api/sessions/${encodeURIComponent(sessionID)}/chats`),
+      await this.get(`/api/sessions/${encodeURIComponent(sessionID)}/chats`, signal),
     );
   }
 

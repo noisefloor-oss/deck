@@ -1562,3 +1562,34 @@ func TestPreviewMetadataEnvironment(t *testing.T) {
 		t.Fatalf("unexpected preview environment: %q", env)
 	}
 }
+
+func TestSessionToolsWithLoginPath(t *testing.T) {
+	const loginPath = "/usr/local/libexec/noisedeck-login:/usr/local/bin:/usr/bin"
+	const original = "NOISEDECK_LOGIN_ORIGINAL_PATH=/usr/local/bin:/usr/bin"
+	for _, tc := range []struct{ enabled, want string }{
+		{"1", "/opt/deck-session/bin:" + loginPath},
+		{"0", loginPath},
+	} {
+		t.Run(tc.enabled, func(t *testing.T) {
+			t.Setenv("NOISEDECK_SESSION_TOOLS", tc.enabled)
+			extra := []string{"PATH=" + loginPath, original}
+			args := launchArgv(sleeperDescriptor(), []string{"harness", "PATH=argument"}, "xterm", extra)
+			var paths []string
+			var preserved bool
+			for _, arg := range args[:len(args)-2] {
+				if arg == original {
+					preserved = true
+				}
+				if strings.HasPrefix(arg, "PATH=") {
+					paths = append(paths, arg)
+				}
+			}
+			if len(paths) != 1 || paths[0] != "PATH="+tc.want {
+				t.Fatalf("unexpected launch paths %q", paths)
+			}
+			if !preserved || args[len(args)-1] != "PATH=argument" || extra[0] != "PATH="+loginPath {
+				t.Fatalf("changed opener environment or arguments: %q", args)
+			}
+		})
+	}
+}

@@ -2568,6 +2568,10 @@ try {
   assert.equal(await panel.locator(`[data-tm-task='${mobileAddedID}']`).count(), 1, "the engine ID is shown, never local");
   options = await openOptions();
   await options.getByRole("button", { name: "ID", exact: true }).click();
+  options = await openOptions();
+  assert.equal((await options.locator("[data-tm-mobile-sort-direction]").innerText()).trim(), "↓",
+    "selecting ID again reverses the direction");
+  await options.getByRole("button", { name: "ID", exact: true }).click();
   assert.equal(await panel.locator("[data-tm-column-scroll='In progress'] [data-tm-card]").first().getAttribute("data-tm-task"), "2",
     "explicit ID sorting clears the arrival promotion");
   await panel.getByRole("button", { name: "Add task" }).click();
@@ -2679,6 +2683,11 @@ try {
   await firstResize.getByRole("menuitem", { name: "Tasks", exact: true }).click();
   await firstResize.locator('[data-region="tasks"][data-open="true"]').waitFor();
   await firstResize.getByRole("button", { name: "Board options" }).click();
+  const initialOptions = firstResize.getByRole("dialog", { name: "Board options" });
+  assert.equal(await initialOptions.locator('[data-tm-mobile-sort="priority"]').getAttribute("aria-pressed"), "true",
+    "a fresh page remembers the previous mobile priority sort");
+  await initialOptions.locator('[data-tm-mobile-sort="id"]').click();
+  await firstResize.getByRole("button", { name: "Board options" }).click();
   await firstResize.getByRole("dialog", { name: "Board options" }).getByRole("button", { name: "Blocked", exact: true }).click();
   await firstResize.locator("[data-tm-task='3']").waitFor();
   await firstResize.setViewportSize({ width: 1400, height: 900 });
@@ -2721,8 +2730,13 @@ try {
     "mobile shows the inherited descending direction");
   await crossedSort.locator('[data-tm-mobile-sort="id"]').click();
   await firstResize.setViewportSize({ width: 1400, height: 900 });
+  // The resize handler rebuilds the toolbar. Let it run before fill(),
+  // or the focused input can be detached before the text is inserted.
+  await firstResize.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
   await firstResize.getByRole("textbox", { name: "Search tasks" }).fill("no-task-has-this-title");
+  await firstResize.locator("[data-tm-card]").first().waitFor({ state: "detached" });
   await firstResize.setViewportSize({ width: 390, height: 900 });
   const carriedSearch = firstResize.getByRole("textbox", { name: "Search tasks" });
   assert.equal(await carriedSearch.inputValue(), "no-task-has-this-title", "mobile exposes the active desktop query");
@@ -2730,6 +2744,26 @@ try {
   await firstResize.getByRole("button", { name: "Cancel", exact: true }).click();
   await firstResize.locator("[data-tm-task='4']").waitFor();
   assert.equal(await carriedSearch.isVisible(), false, "Cancel closes mobile search and restores the lane board");
+  const reloadTasks = async () => {
+    await firstResize.reload({ waitUntil: "domcontentloaded" });
+    await firstResize.getByRole("button", { name: "Panels", exact: true }).click();
+    await firstResize.getByRole("menuitem", { name: "Tasks", exact: true }).click();
+    await firstResize.locator('[data-region="tasks"][data-open="true"]').waitFor();
+  };
+  await firstResize.getByRole("button", { name: "Board options" }).click();
+  await crossedSort.locator('[data-tm-mobile-sort="id"]').click();
+  await reloadTasks();
+  await waitFor(async () => await orderedCards.first().getAttribute("data-tm-task") === addedID,
+    "mobile restores descending ID order after reload");
+  await firstResize.setViewportSize({ width: 1400, height: 900 });
+  await firstResize.locator('[data-tm-sort="status"]').click();
+  await firstResize.locator('[data-tm-sort="status"]').click();
+  await firstResize.setViewportSize({ width: 390, height: 900 });
+  await reloadTasks();
+  await firstResize.getByRole("button", { name: "Board options" }).click();
+  assert.equal((await crossedSort.locator('[data-tm-mobile-sort="status"]').innerText()).trim(), "Status ↓",
+    "mobile restores the desktop field and direction after reload");
+  await crossedSort.locator('[data-tm-mobile-sort="id"]').click();
   await firstResize.close();
 
   tasks = {

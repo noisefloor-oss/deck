@@ -1247,6 +1247,38 @@ test("re-selecting the active sort pill flips its direction and arrow", async ()
   assert.deepEqual(active("priority"), { label: "Priority", arrow: "↓" }, "a second click on the fresh key flips it to descending");
 });
 
+test("a fresh Tasks panel restores the field and direction and ignores invalid preferences", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, value),
+  } });
+  try {
+    const { box } = await readyPanel();
+    for (let i = 0; i < 2; i++) box.el.querySelector<HTMLButtonElement>('[data-tm-sort="priority"]')!.click();
+    const restored = await readyPanel();
+    assert.match(restored.box.html(), /data-tm-sort="priority" aria-pressed="true"[^>]*>Priority ↓/);
+    restored.box.el.querySelector<HTMLButtonElement>('[data-tm-sort="status"]')!.click();
+    assert.match((await readyPanel()).box.html(), /data-tm-sort="status" aria-pressed="true"[^>]*>Status ↑/);
+    for (const bad of ["{", '{"key":"other","desc":true}', '{"key":"priority","desc":"false"}']) {
+      store.set("noisedeck.tasks.sort", bad);
+      assert.match((await readyPanel()).box.html(), /data-tm-sort="id" aria-pressed="true"[^>]*>ID ↑/);
+    }
+    const denied = (): never => { throw new Error("Storage unavailable"); };
+    for (const storage of [{ get: denied }, { value: { getItem: () => null, setItem: denied } }]) {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, ...storage });
+      const blocked = await readyPanel();
+      assert.match(blocked.box.html(), /data-tm-sort="id" aria-pressed="true"[^>]*>ID ↑/);
+      blocked.box.el.querySelector<HTMLButtonElement>('[data-tm-sort="id"]')!.click();
+      assert.match(blocked.box.html(), /data-tm-sort="id" aria-pressed="true"[^>]*>ID ↓/);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
 test("the board keeps equal desktop columns and a single mobile lane", async () => {
   const { box } = await readyPanel();
   const grid = /<div data-tm-board class="([^"]*)"/.exec(box.html());

@@ -186,7 +186,7 @@ recipient the roster places on this host tries in order:
 | opencode-plugin | opencode | The a2a OpenCode plugin does the same through the session's own server API: lifecycle events are presence, and while the session is idle the plugin hands unread mail over as a native prompt — follower-driven, with the same stdin binding, busy-wake replay, gap peek and `A2A_OPENCODE_FOLLOW=0` fallback. The admission receipt is what marks the message read; a send with no receipt stays unread and is never submitted again, and a box the session already handed off is never submitted twice, even from a stale gap peek. A session error interrupts following but never disables it; only deletion ends it. |
 | codex-queue | codex | `codex queue --thread <native session> --message ...` when the native id is known from a hook or a scanned resume command line. |
 | claude-socket | claude | The courier writes the wake line as one NDJSON `user` message to the session's cross-session inbox socket (Claude Code v2.1.224+), whose path the SessionStart hook announces in presence from `CLAUDE_CODE_MESSAGING_SOCKET`. An idle session starts a new turn with the message; a busy one reads it between tool calls. The token the socket pair exports is never announced: on Linux the socket needs no auth line, and the user's hook environment is the only place the token exists. This needs `crossSessionInbound: accept` in the provisioned settings, because the default inbound rules hold a non-child post behind an approval dialog in a bypass-mode session, which is every session Deck launches. |
-| inbox-only | other harnesses, or a peer without its native handle | No automatic submission. The message stays unread for a native hook or an explicit inbox/read/wait. Kimi has no external enqueue path into an interactive session: its Server API accepts prompts only for sessions started under `kimi web`, so a Kimi agent receives through its own hooks, below. |
+| inbox-only | other harnesses, or a peer without its native handle | No automatic submission. The message stays unread for a native hook or an explicit inbox/read/wait. Kimi has no external enqueue path into an interactive session: its Server API accepts prompts only for sessions started under `kimi web`, so Kimi uses its own hooks or a native background task. |
 
 The wake line is one line, at most about 400 characters of body, and tells
 the agent what to run:
@@ -285,13 +285,15 @@ trusted native session id is available; otherwise use `a2a wait` or
 No lifecycle hook wakes an already idle session, on any harness: a Stop
 hook runs when a turn ends, not when mail arrives afterwards. The rungs
 that wake an idle recipient are the native ones — the Pi-family extension,
-the OpenCode plugin, the Codex queue, and the Claude inbox socket. A Kimi
-session that is already idle reads new mail at the user's next turn,
-where the prompt hook surfaces it first. `a2a chat` and `a2a reply` say so when they address
-such a peer, so a sender is never left guessing at silence; Kimi offers no
-local enqueue into an interactive session today (its Server API accepts
-prompts only for sessions started under `kimi web`;
-MoonshotAI/kimi-code#4232 tracks one).
+the OpenCode plugin, the Codex queue, and the Claude inbox socket.
+
+When the installed A2A supports `a2a wait --notify`, the managed Kimi
+instructions ask for one [background task](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/tools.html)
+from the first interactive turn. The waiter signals mail without reading
+it. Kimi resumes on task completion, reads `a2a inbox`, handles each message
+once and rearms one waiter. A hook can deliver the message first, so an
+empty inbox after a wake is normal. Without a running waiter an idle Kimi
+session can miss an invitation until the next user turn.
 
 Codex 0.160+ runs hooks in a shared app-server daemon. Codex hook presence
 binds to the pane whose Codex process command line names the payload's
@@ -653,3 +655,29 @@ and the acknowledgement that path owes is recorded. The daily harness bump
 runs each updated CLI's probe inside the built image before the pin can land,
 because a release whose hooks, plugin or queue API stopped delivering chat
 passes every command-line syntax check.
+
+The Kimi probe also runs a fresh interactive CLI without lifecycle hooks.
+A scripted model uses the managed Bash arguments with a disposable mailbox.
+Two successive idle notifications must each lead to one inbox read, one
+reply and a new wait. This checks Kimi's task notifications independently
+of the A2A binary and a live model's ability to follow instructions.
+
+### Test the courier without redeploying
+
+From a Deck checkout in the full Linux image, run the following with a trusted
+standalone A2A script. The version probe and candidate run with your access.
+Disposable test state does not sandbox untrusted code.
+
+```sh
+python3 -B deploy/mempalace/probe_a2a_courier.py ./a2a.py
+```
+
+The probe prints the candidate SHA-256 and verifies both selected copies.
+It uses two real Codex sessions, separate temporary homes, a private tmux
+socket, a loopback model and an in-memory relay. It runs the candidate courier
+one sweep at a time. Only the test delivery timestamps are advanced to trigger
+the five-minute reminders. Reading the invitation and follow-up while the
+recipient is busy must clear the four pending notifications. An unrelated
+queued message must still reach the model. The shared courier stays on the
+bundled version. This tests queue cleanup after a read, not whether a message
+interrupts an active turn.

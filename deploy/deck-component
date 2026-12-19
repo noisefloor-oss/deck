@@ -1,0 +1,167 @@
+#!/usr/bin/python3 -I
+"""Select a single-file tool for the current Deck session generation."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+# Only the image-owned entry points go on PATH. The writable directory
+# contains data for these four commands and can never shadow unrelated tools.
+TOOLS = {
+    "a2a": ("--version", "a2a "),
+    "tasks": ("version", "noise-tasks "),
+    "sdlc": ("--version", ""),
+    "visual-diff": ("version", "noise-visual-diff "),
+}
+PYTHON = "/usr/bin/python3"
+
+
+def directory():
+    value = os.environ.get("NOISEDECK_COMPONENT_DIR")
+    if not value or not os.environ.get("NOISEDECK_SESSION_ID"):
+        return None
+    root = Path(value)
+    if not root.is_absolute():
+        raise SystemExit("The session component directory must be absolute.")
+    try:
+        info = root.lstat()
+    except FileNotFoundError:
+        return root
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise SystemExit("Expected a private session component directory.")
+    return root
+
+
+def command(component, path):
+    if component == "a2a":
+        # A session trial must never auto-start the host's shared courier.
+        os.environ["A2A_NO_COURIER"] = "1"
+        return [PYTHON, str(path)]
+    return [str(path)]
+
+
+def dispatch(name, args):
+    root = directory()
+    component = None
+    if name == "a2a":
+        component = "a2a"
+    elif name == "noise-tasks":
+        component = "tasks"
+    elif name == "noise" and args and args[0] in ("tasks", "sdlc", "visual-diff"):
+        component = args[0]
+    if root and component:
+        path = root / component
+        if path.is_symlink():
+            raise SystemExit("Expected a component snapshot, found a symbolic link.")
+        if path.is_file():
+            argv = command(component, path)
+            argv.extend(args[1:] if name == "noise" else args)
+            os.execv(argv[0], argv)
+    bundled = "/usr/local/bin/" + name
+    if name == "a2a":
+        os.execv(PYTHON, [PYTHON, bundled, *args])
+    os.execv(bundled, [bundled, *args])
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def doctor(root, requested):
+    """Check executable lookup without running any candidate."""
+    failed = False
+    selected = False
+    for component in ([requested] if requested else TOOLS):
+        path = root / component
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            print(f"{component}: invalid snapshot {path}")
+            failed = True
+            continue
+        if not path.is_file():
+            continue
+        selected = True
+        print(f"{component}: {path} sha256={digest(path)}")
+        if component != "a2a" and not os.access(path, os.X_OK):
+            print(f"{component}: snapshot is not executable")
+            failed = True
+        names = {"a2a": ("a2a",), "tasks": ("noise", "noise-tasks")}.get(component, ("noise",))
+        for name in names:
+            found = shutil.which(name)
+            routed = found and os.path.samefile(found, __file__)
+            print(f"  {name}: {found or 'missing'} ({'wrapper' if routed else 'bypass'})")
+            if not routed:
+                failed = True
+    if failed:
+        raise SystemExit("Check the selection and put /opt/deck-session/bin first on PATH.")
+    if not selected:
+        raise SystemExit("No candidate selected. Run deck-component use first.")
+
+
+def select(path, source):
+    flag, prefix = TOOLS[path.name]
+    if not source.is_file():
+        raise SystemExit("Supply a regular component file.")
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    # Publish only the bytes that passed the probe. A failed replacement
+    # leaves the previous selection available to concurrent hooks.
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        snapshot = Path(staging) / path.name
+        shutil.copyfile(source, snapshot)
+        snapshot.chmod(0o500)
+        result = subprocess.run(
+            [*command(path.name, snapshot), flag], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, text=True, timeout=15, check=True,
+        )
+        version = result.stdout.strip()
+        if not re.fullmatch(re.escape(prefix) + r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?", version):
+            raise SystemExit(f"Unexpected version output for {path.name}.")
+        checksum = digest(snapshot)
+        snapshot.replace(path)
+        print(f"{path.name} selected ({version}) sha256={checksum}")
+
+
+def main():
+    name = Path(sys.argv[0]).name
+    if name in ("a2a", "noise", "noise-tasks"):
+        dispatch(name, sys.argv[1:])
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    use = actions.add_parser("use", help="copy and verify a trusted script or binary")
+    use.add_argument("component", choices=TOOLS)
+    use.add_argument("file", type=Path)
+    actions.add_parser("reset", help="restore the bundled tool").add_argument("component", choices=TOOLS)
+    actions.add_parser("status", help="show active snapshots")
+    check = actions.add_parser("doctor", help="check PATH routing for selected snapshots")
+    check.add_argument("component", choices=TOOLS, nargs="?")
+    args = parser.parse_args()
+    root = directory()
+    if root is None:
+        parser.error("Run inside a Deck session with component testing available.")
+    if args.action == "use":
+        select(root / args.component, args.file)
+    elif args.action == "doctor":
+        doctor(root, args.component)
+    elif args.action == "reset":
+        (root / args.component).unlink(missing_ok=True)
+        print(f"{args.component} bundled")
+    else:
+        for component in TOOLS:
+            path = root / component
+            status = "sha256=" + digest(path) if path.is_file() else "bundled"
+            print(component, status)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error)) from error

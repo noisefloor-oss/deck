@@ -91,22 +91,22 @@ Code and Codex. Crush is bundled as a CLI, but has no Deck conversation picker.
 <!-- harness-pins:start -->
 | Harness | Pinned version | Pinned on (UTC) | Agent chat | Login helper | Attention badges |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `2.1.346` | 2026-12-11 | Live | None | Unknown |
-| `codex` | `0.177.3` | 2026-12-11 | Live | Browser callback | Unknown |
-| `kimi` | `2.10.0` | 2026-12-10 | Next turn | None | Unknown |
+| `claude` | `2.1.352` | 2026-12-17 | Live | None | Unknown |
+| `codex` | `0.179.0` | 2026-12-18 | Live | Browser callback | Unknown |
+| `kimi` | `2.10.1` | 2026-12-16 | Next turn | None | Unknown |
 | `opencode` | `1.19.6` | 2026-11-17 | Live | None | Unknown |
-| `command-code` | `1.96.1` | 2026-12-10 | Manual | None | Unknown |
-| `cline` | `3.0.76` | 2026-11-27 | Manual | None | Unknown |
-| `kilo` | `7.8.40` | 2026-11-27 | Manual | None | Unknown |
-| `qwen` | `0.29.10` | 2026-12-12 | Manual | None | Unknown |
+| `command-code` | `1.100.0` | 2026-12-18 | Manual | None | Unknown |
+| `cline` | `3.0.77` | 2026-12-16 | Manual | None | Unknown |
+| `kilo` | `7.9.0` | 2026-12-16 | Manual | None | Unknown |
+| `qwen` | `0.30.6` | 2026-12-17 | Manual | None | Unknown |
 | `mimo` | `0.1.18` | 2026-11-27 | Manual | None | Unknown |
-| `qoder` | `1.1.111` | 2026-12-11 | Manual | None | Unknown |
-| `cursor-agent` | `2026.12.10-bbb5732` | 2026-12-11 | Manual | None | Unknown |
-| `devin` | `3000.17.16` | 2026-12-10 | Manual | None | Unknown |
-| `grok` | `1.0.106` | 2026-12-10 | Manual | None | Unknown |
-| `omp` | `19.5.1` | 2026-12-11 | Live | None | Unknown |
+| `qoder` | `1.2.1` | 2026-12-18 | Manual | None | Unknown |
+| `cursor-agent` | `2026.12.15-99da7c2` | 2026-12-16 | Manual | None | Unknown |
+| `devin` | `3000.17.20` | 2026-12-14 | Manual | None | Unknown |
+| `grok` | `1.0.112` | 2026-12-13 | Manual | None | Unknown |
+| `omp` | `19.8.2` | 2026-12-18 | Live | None | Unknown |
 | `pi` | `1.10.0` | 2026-12-11 | Live | ChatGPT, Anthropic | Input, ended turn |
-| `crush` | `1.0.0` | 2026-12-10 | Manual | None | Unknown |
+| `crush` | `1.1.0` | 2026-12-17 | Manual | None | Unknown |
 <!-- harness-pins:end -->
 
 Pinned on records when Deck adopted that version, not its upstream release

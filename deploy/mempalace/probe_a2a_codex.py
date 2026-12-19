@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import signal
 import subprocess
 import sys
 import threading
@@ -46,7 +48,7 @@ QUEUE_TEXT = f"[a2a#synthetic] fixture says (chat-fixture): {INVITE_BODY}"
 # ── Dummy model provider: loopback OpenAI Responses API, always streams ──────
 
 
-def start_model_server(probe: Probe) -> tuple[ThreadingHTTPServer, Path]:
+def start_model_server(probe: Probe, hold: threading.Event | None = None) -> tuple[ThreadingHTTPServer, Path]:
     logdir = probe.root / "modellog"
     logdir.mkdir(exist_ok=True)
     lock = threading.Lock()
@@ -62,6 +64,9 @@ def start_model_server(probe: Probe) -> tuple[ThreadingHTTPServer, Path]:
             with lock:
                 seq[0] += 1
                 (logdir / f"{seq[0]:03d}.json").write_bytes(body)
+            if hold is not None and not hold.wait(180):
+                self.send_error(504)
+                return
             message_item = {
                 "type": "message", "id": "msg_probe", "role": "assistant",
                 "status": "completed",
@@ -72,8 +77,8 @@ def start_model_server(probe: Probe) -> tuple[ThreadingHTTPServer, Path]:
                 "id": "resp_probe", "object": "response",
                 "status": "completed", "model": "probe-model",
                 "output": [message_item],
-                "usage": {"input_tokens": 1, "input_tokens_details": [],
-                          "output_tokens": 1, "output_tokens_details": [],
+                "usage": {"input_tokens": 1, "input_tokens_details": {"cached_tokens": 0},
+                          "output_tokens": 1, "output_tokens_details": {"reasoning_tokens": 0},
                           "total_tokens": 2},
                 "created_at": 0,
             }
@@ -150,17 +155,44 @@ def launch_tui(probe: Probe, socket: Path, env: dict[str, str], cwd: Path) -> No
          timeout=30)
 
 
+def stop_updater(home: Path) -> None:
+    # Codex can leave an updater in the disposable installation after stop.
+    # Never signal by process name alone or inspect any operator home.
+    packages = home / ".codex/packages/app-server-daemon"
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if not (process / "exe").readlink().is_relative_to(packages):
+                continue
+            # Hold a stable process reference and recheck the executable
+            # so PID reuse cannot redirect cleanup to an unrelated process.
+            fd = os.pidfd_open(int(process.name))
+            try:
+                if ((process / "exe").readlink().is_relative_to(packages)
+                        and (process / "cmdline").read_bytes().split(b"\0")[1:4] ==
+                        [b"app-server", b"daemon", b"pid-update-loop"]):
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                    if not select.select([fd], [], [], 5)[0]:
+                        raise RuntimeError("synthetic Codex updater did not stop")
+            finally:
+                os.close(fd)
+        except (PermissionError, ProcessLookupError, FileNotFoundError):
+            pass
+
+
 def kill_daemons(probe: Probe) -> None:
-    """Stop only this synthetic HOME's daemon through Codex's native command."""
+    """Stop the synthetic daemon and any updater left behind."""
+    env = probe.env({"PROBE_API_KEY": "probe-dummy-key"})
     try:
         result = subprocess.run(
             ["codex", "app-server", "daemon", "stop"],
-            env=probe.env({"PROBE_API_KEY": "probe-dummy-key"}),
+            env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         probe.fail(f"setup: stopping the synthetic Codex daemon failed: {error}")
         return
+    finally:
+        stop_updater(Path(env["HOME"]))
     if result.returncode:
         probe.fail("setup: stopping the synthetic Codex daemon failed: "
                    + result.stderr.strip())
@@ -206,6 +238,7 @@ def probe_codex(keep: bool = False) -> None:
         # config.toml — dummy loopback provider (Responses wire API; codex
         # 0.162.1 dropped wire_api = "chat"), dummy key, pre-trusted cwd.
         (codex_dir / "config.toml").write_text(
+            'check_for_update_on_startup = false\n'
             f'model = "probe-model"\n'
             f'model_provider = "probe"\n'
             f'sandbox_mode = "workspace-write"\n'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated probe: does Kimi Code's a2a Stop-hook receive path still work?
+"""Isolated Kimi Code receive probes for the Stop hook and idle background tasks.
 
 Runs the real interactive `kimi` CLI in a PTY against a throwaway HOME whose
 config.toml carries the a2a lifecycle hooks (same shape configure.py
@@ -24,6 +24,10 @@ it at turn start, which would make the Stop path unobservable.  Kimi fires
 UserPromptSubmit for interactive prompts too (origin kind "user"), so the
 probe isolates the Stop-hook backstop, which is the suspected regression.
 
+A second CLI runs with no lifecycle hooks. Its loopback model follows the
+installed wait instructions against a synthetic mailbox. Two notifications
+must independently wake the model and lead to inbox reads and replies.
+
 Usage: probe_a2a_kimi.py [--keep]     (run from any directory)
 """
 
@@ -32,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import sys
 import threading
 import time
@@ -129,7 +134,7 @@ class DummyModelHandler(BaseHTTPRequestHandler):
         data = self._parsed(body)
         stream = data.get("stream") is True
         if self.path.endswith("/v1/messages"):
-            self._anthropic(stream)
+            self._anthropic(stream, data)
         elif "chat/completions" in self.path:
             self._openai_chat(stream)
         elif "responses" in self.path:
@@ -142,7 +147,7 @@ class DummyModelHandler(BaseHTTPRequestHandler):
         self._send(200, "application/json",
                    json.dumps({"data": [], "object": "list"}).encode())
 
-    def _anthropic(self, stream: bool) -> None:
+    def _anthropic(self, stream: bool, request: dict) -> None:
         message = {"id": "msg_probe", "type": "message", "role": "assistant",
                    "model": "kimi-probe",
                    "content": [{"type": "text", "text": REPLY}],
@@ -235,6 +240,39 @@ def _diagnostics(probe: Probe, log: ModelLog) -> str:
             f"model requests ({len(requests)}): " + " | ".join(requests))
 
 
+def start_kimi(probe: Probe, server: ThreadingHTTPServer, hooks: str, *flags: str) -> None:
+    kimi_home = probe.root / "home" / ".kimi-code"
+    kimi_home.mkdir(parents=True, exist_ok=True)
+    (kimi_home / "config.toml").write_text(
+        CONFIG.format(port=server.server_address[1], hooks=hooks))
+
+    # Seed the exact per-directory trust record the interactive CLI reads.
+    cwd = probe.root / "cwd"
+    trust = kimi_home / "workspace-trust" / (
+        f"wd_{cwd.name}_{hashlib.sha256(str(cwd).encode()).hexdigest()[:12]}")
+    trust.parent.mkdir(parents=True, exist_ok=True)
+    trust.write_text(json.dumps({"root": str(cwd), "trustedAt": int(time.time() * 1000)}))
+
+    # Run the real interactive CLI. The proxy points at a closed loopback
+    # port to block telemetry and updates. Keep the model server direct.
+    closed_port = free_port()
+    env = probe.env({
+        "PROBE_OWNER": str(os.getpid()),
+        "HTTP_PROXY": f"http://127.0.0.1:{closed_port}",
+        "HTTPS_PROXY": f"http://127.0.0.1:{closed_port}",
+        "NO_PROXY": "127.0.0.1,localhost",
+        "no_proxy": "127.0.0.1,localhost",
+    })
+    probe.spawn(["kimi", *flags], env, cwd=cwd, pty=True)
+    # On a cold runner the CLI can take longer than the input grace period
+    # to start writing to the PTY. Early keystrokes can be discarded.
+    probe.wait_for(lambda: probe.mark("pty.log"), 30, "Kimi did not open the terminal")
+    time.sleep(3)
+    probe.write_pty(PROMPT)
+    time.sleep(0.2)
+    probe.write_pty("\r")
+
+
 def run(probe: Probe) -> None:
     # 1. Loopback dummy model that records every request body.
     log = ModelLog(probe.root)
@@ -258,34 +296,7 @@ def run(probe: Probe) -> None:
         f'command = "{wrapper} {argument} kimi"\ntimeout = {timeout}'
         for event, argument, timeout in HOOK_BLOCKS
     )
-    kimi_home = probe.root / "home" / ".kimi-code"
-    kimi_home.mkdir(parents=True, exist_ok=True)
-    (kimi_home / "config.toml").write_text(
-        CONFIG.format(port=server.server_address[1], hooks=hooks))
-
-    # 4. Seed the exact per-directory trust record the interactive CLI reads.
-    #    This is provisioning, not an answer injected into its trust modal.
-    cwd = probe.root / "cwd"
-    trust = kimi_home / "workspace-trust" / (
-        f"wd_{cwd.name}_{hashlib.sha256(str(cwd).encode()).hexdigest()[:12]}")
-    trust.parent.mkdir(parents=True, exist_ok=True)
-    trust.write_text(json.dumps({"root": str(cwd), "trustedAt": int(time.time() * 1000)}))
-
-    # 5. Run the real interactive CLI. The proxy points at a closed loopback
-    #    port so any external call (telemetry, update check) fails instantly;
-    #    NO_PROXY keeps the dummy model server direct. Dummy key only.
-    closed_port = free_port()
-    env = probe.env({
-        "HTTP_PROXY": f"http://127.0.0.1:{closed_port}",
-        "HTTPS_PROXY": f"http://127.0.0.1:{closed_port}",
-        "NO_PROXY": "127.0.0.1,localhost",
-        "no_proxy": "127.0.0.1,localhost",
-    })
-    probe.spawn(["kimi"], env, cwd=cwd, pty=True)
-    time.sleep(3)
-    probe.write_pty(PROMPT)
-    time.sleep(0.2)
-    probe.write_pty("\r")
+    start_kimi(probe, server, hooks)
 
     try:
         deadline = time.monotonic() + 180
@@ -349,11 +360,142 @@ def run(probe: Probe) -> None:
           "no follow-up terminal input or provider credentials")
 
 
-def main() -> None:
-    keep = "--keep" in sys.argv[1:]
-    probe = Probe("kimi", keep=keep)
+# Only the temporary workspace contains ./a2a. No command resolves a
+# system mailbox, even if the real CLI resets PATH when starting Bash.
+NOTIFY_MAILBOX = """#!/bin/sh
+set -eu
+echo "$*" >> calls
+case "$*" in
+  'wait --notify')
+    mkdir waiting
+    trap 'rmdir waiting' EXIT
+    while [ ! -f unread ]; do
+      [ -f active ] && kill -0 "$PROBE_OWNER" 2>/dev/null || exit 1
+      sleep 0.1
+    done
+    echo 'Mail ready'
+    ;;
+  inbox)
+    mv unread read
+    cat read
+    ;;
+  'reply chat-probe WAKE_OK-'*)
+    test "$3" = "WAKE_OK-$(cat read)"
+    mv read "$3"
+    ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+class ReceiveModel(DummyModelHandler):
+    """Only send a tool call after Kimi has requested its next action."""
+
+    def _anthropic(self, stream: bool, request: dict) -> None:
+        if PROMPT_MARKER not in json.dumps(request.get("messages", [])):
+            return super()._anthropic(stream, request)
+        tool = next(self.server.actions, None)
+        if tool is None:
+            super()._anthropic(stream, request)
+            self.server.turn_finished.set()
+            return
+        name, args, required = tool
+        # The description also appears in the instructions and previous
+        # turns. Only the new notification proves that Kimi woke again.
+        source = request["system"] if name == "TaskList" else request["messages"][-1]
+        if required and required not in json.dumps(source):
+            self.server.error = f"missing {required!r} before {name}"
+            return super()._anthropic(stream, request)
+        ident = f"tool_{len(self.server.log.snapshot())}"
+        block = dict(type="tool_use", id=ident, name=name, input={})
+        message = dict(id="msg_" + ident, type="message", role="assistant",
+                       model="kimi-probe", content=[], stop_reason=None, stop_sequence=None,
+                       usage=dict(input_tokens=1, output_tokens=1))
+        self._send(200, "text/event-stream", _sse([
+            ("message_start", dict(type="message_start", message=message)),
+            ("content_block_start", dict(type="content_block_start", index=0, content_block=block)),
+            ("content_block_delta", dict(type="content_block_delta", index=0,
+                                        delta=dict(type="input_json_delta", partial_json=json.dumps(args)))),
+            ("content_block_stop", dict(type="content_block_stop", index=0)),
+            ("message_delta", dict(type="message_delta", delta=dict(stop_reason="tool_use", stop_sequence=None),
+                                   usage=dict(output_tokens=1))),
+            ("message_stop", dict(type="message_stop")),
+        ]))
+
+
+def notify_actions(wait: dict):
+    for turn in range(3):
+        if turn:
+            yield "Bash", {"command": "./a2a inbox"}, wait["description"]
+            yield "Bash", {"command": f"./a2a reply chat-probe WAKE_OK-marker{turn}"}, f"marker{turn}"
+        yield "TaskList", {}, "a2a wait --notify"
+        yield "Bash", wait, ""
+        yield None  # End this turn. Only native task completion can resume it.
+
+
+def run_notify(probe: Probe) -> None:
+    cwd = probe.root / "cwd"
+    kimi = probe.root / "home" / ".kimi-code"
+    instructions = kimi / "AGENTS.md"
+    # The image puts the installer one directory above the probes.
+    here = Path(__file__).resolve().parent
+    installer = here / "configure.py"
+    if not installer.exists():
+        installer = here.parent / "configure-mempalace.py"
+        sys.path.insert(0, str(installer.parent))
+    config = runpy.run_path(str(installer))
+    config["install_instructions"](instructions, config["KIMI_CHAT_INSTRUCTIONS"])
+    managed = instructions.read_text().split("## Active agent chats", 1)[1]
+    wait = json.loads(managed.split("```json\n", 1)[1].split("\n```", 1)[0])
+    if wait["command"] != "a2a wait --notify":
+        raise AssertionError("unexpected managed waiter")
+    wait["command"] = "./" + wait["command"]
+    mailbox = cwd / "a2a"
+    mailbox.write_text(NOTIFY_MAILBOX)
+    mailbox.chmod(0o700)
+    active = cwd / "active"
+    active.touch()
+    with ThreadingHTTPServer(("127.0.0.1", 0), ReceiveModel) as server:
+        server.log = ModelLog(probe.root)
+        server.actions = notify_actions(wait)
+        server.error = None
+        server.turn_finished = threading.Event()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            start_kimi(probe, server, "", "--yolo")
+            expected = []
+            for turn in range(3):
+                expected.append("wait --notify")
+                probe.wait_for(
+                    lambda: server.error or (server.turn_finished.is_set() and (cwd / "waiting").exists()),
+                    30, "background wait did not start before the turn ended",
+                )
+                if server.error:
+                    raise AssertionError(server.error)
+                server.turn_finished.clear()
+                time.sleep(1)
+                if (cwd / "calls").read_text().splitlines() != expected:
+                    raise AssertionError("unexpected mailbox calls")
+                if turn < 2:
+                    marker = f"marker{turn + 1}"
+                    (cwd / "incoming").write_text(marker)
+                    (cwd / "incoming").rename(cwd / "unread")
+                    expected.extend(["inbox", f"reply chat-probe WAKE_OK-{marker}"])
+                    probe.wait_for(lambda: server.error or (cwd / f"WAKE_OK-{marker}").exists(),
+                                   120, "missing automatic reply")
+                    if server.error:
+                        raise AssertionError(server.error)
+            print("PASS [kimi]: two native idle wakes, two inbox reads and replies, one rearmed waiter")
+        finally:
+            active.unlink(missing_ok=True)
+            probe.stop()
+            server.shutdown()
+
+
+def check(name, exercise) -> None:
+    probe = Probe(name, keep="--keep" in sys.argv[1:])
     try:
-        run(probe)
+        exercise(probe)
     except AssertionError as exc:
         probe.stop()
         probe.fail(str(exc))
@@ -365,4 +507,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    check("kimi", run)
+    check("kimi-notify", run_notify)

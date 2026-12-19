@@ -21,6 +21,11 @@ const (
 	temporaryGenerationDigestSize = 12
 )
 
+// Keep the selection tied to this launch even when a harness changes TMPDIR.
+func temporaryEnvironment(tempDir string) []string {
+	return []string{"TMPDIR=" + tempDir, "NOISEDECK_COMPONENT_DIR=" + filepath.Join(tempDir, "components")}
+}
+
 func hookDiagnosticsEnvironment(tempDir string) []string {
 	value := "false"
 	if tempDir != "" && os.Getenv("NOISEDECK_HOOK_DIAGNOSTICS") == "true" {

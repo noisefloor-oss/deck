@@ -143,14 +143,16 @@ export class ChatsPanel {
     this.model.setPanelOpen(false);
   }
 
-  async refresh(): Promise<void> {
-    await this.model.refresh();
+  async refresh(reason: "open" | "change" = "open"): Promise<void> {
+    if (reason === "change") await this.model.refreshAfterChange();
+    else await this.model.refresh();
     if (this.disposed) return;
     this.render();
   }
 
   dispose(): void {
     this.disposed = true;
+    this.model.dispose();
     this.following?.disconnect();
     this.following = null;
     this.container.innerHTML = "";

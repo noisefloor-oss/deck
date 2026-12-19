@@ -102,7 +102,7 @@ func TestEnqueueBumpRechecksImmutableRefs(t *testing.T) {
 func TestQueueMetadataFailsClosed(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"errors":[{"message":"denied"}]}`, `{"data":{"repository":{"pullRequest":{"id":"id","headRefOid":"head"}}}}`, `not json`} {
 		gh := func(context.Context, ...string) ([]byte, error) { return []byte(raw), nil }
-		if _, err := readBumpQueue(context.Background(), gh, "o/r", 1); err == nil {
+		if _, err := readBumpQueue(context.Background(), gh, "o/r", 1, false); err == nil {
 			t.Errorf("accepted %s", raw)
 		}
 	}
@@ -229,6 +229,58 @@ func TestSettleReconcilesQueueTerminalStates(t *testing.T) {
 				if strings.Contains(call, "--method") || strings.Contains(call, "mutation(") {
 					t.Fatalf("terminal or uncertain state caused a mutation: %s", call)
 				}
+			}
+		})
+	}
+}
+
+func TestSettleRefreshesOnlyFirstConfirmedQueueFailureOnOlderBase(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(map[string]any)
+		want   Action
+	}{
+		{"failed checks on old base", nil, ActionUpdateBranch},
+		{"current base", func(p map[string]any) { p["behind"] = 0 }, ActionHandOff},
+		{"another failure", func(p map[string]any) {
+			p["removals"] = append(p["removals"].([]queueEvent), queueEvent{Kind: "RemovedFromMergeQueueEvent"})
+		}, ActionHandOff},
+		{"manual removal", func(p map[string]any) { p["timeline"].([]queueEvent)[2].Reason = "removed_by_user" }, ActionHandOff},
+		{"different commit", func(p map[string]any) { p["timeline"].([]queueEvent)[0].Commit.OID = "old" }, ActionHandOff},
+		{"force push", func(p map[string]any) { p["timeline"].([]queueEvent)[0].Kind = "HeadRefForcePushedEvent" }, ActionHandOff},
+		{"no admission", func(p map[string]any) { p["timeline"] = p["timeline"].([]queueEvent)[1:] }, ActionHandOff},
+		{"missing count", func(p map[string]any) { delete(p, "removals") }, ActionHandOff},
+		{"unknown merge state", func(p map[string]any) { p["mergeStateStatus"] = "UNKNOWN" }, ActionHandOff},
+		{"queued again", func(p map[string]any) { p["queued"] = true }, ActionQueued},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := ciPR("abc", "APPROVED", "abc", "SUCCESS", "CLEAN")
+			commit := queueEvent{Kind: "PullRequestCommit"}
+			commit.Commit.OID = "abc"
+			removed := queueEvent{Kind: "RemovedFromMergeQueueEvent", Reason: "failed_checks"}
+			p["queueIntent"], p["behind"] = true, 5
+			p["timeline"] = []queueEvent{commit, {Kind: "AddedToMergeQueueEvent"}, removed}
+			p["removals"] = []queueEvent{removed}
+			if tc.change != nil {
+				tc.change(p)
+			}
+			var calls []string
+			base := fakeGH([]map[string]any{p}, &calls)
+			gh := func(ctx context.Context, args ...string) ([]byte, error) {
+				if args[0] == "pr" && args[1] == "view" {
+					return json.Marshal(ciPR("new", "APPROVED", "abc", "SUCCESS", "CLEAN"))
+				}
+				return base(ctx, args...)
+			}
+			got, err := Settle(t.Context(), gh, "o/r", "noise-review", 1, true, ciProof, ciProof)
+			refresh := tc.want == ActionUpdateBranch
+			if err != nil || len(got) != 1 || got[0].Action != tc.want || got[0].Applied != refresh {
+				t.Fatalf("got %+v, err %v", got, err)
+			}
+			joined := strings.Join(calls, "\n")
+			if strings.Contains(joined, "enqueuePullRequest") || strings.Contains(joined, "--method POST") ||
+				strings.Contains(joined, "--method PUT") != refresh || (refresh && strings.Count(joined, "update-branch -f expected_head_sha=abc") != 1) {
+				t.Fatalf("unexpected writes: %v", calls)
 			}
 		})
 	}

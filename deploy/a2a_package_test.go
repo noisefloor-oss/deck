@@ -13,8 +13,8 @@ func TestA2APackagePinsStandaloneSource(t *testing.T) {
 	}
 	body := string(raw)
 	for _, required := range []string{
-		"ARG NOISE_A2A_REF=6fc03c0760dff1808a0cbb9e7ace1e5309185362",
-		"ARG NOISE_A2A_VERSION=0.2.7",
+		"ARG NOISE_A2A_REF=01b36902aaf2f45df738c88f8a0e9b05f2edcb12",
+		"ARG NOISE_A2A_VERSION=0.2.9",
 		"ARG NOISE_A2A_REPO=https://github.com/noisefloor-oss/a2a.git",
 		`git clone --no-checkout "${NOISE_A2A_REPO}" /src/a2a`,
 		`test "$(git -C /src/a2a rev-parse HEAD)" = "${NOISE_A2A_REF}"`,

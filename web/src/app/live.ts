@@ -2327,7 +2327,7 @@ export class LiveWorkspace {
     });
     const events = new EventSource(`/api/sessions/${encodeURIComponent(sessionID)}/chats/events`);
     events.addEventListener("chats-changed", () => {
-      if (epoch === this.epoch) void this.chats?.refresh();
+      if (epoch === this.epoch) void this.chats?.refresh("change");
     });
     this.chatsEvents = events;
     this.startChatIndex(epoch);

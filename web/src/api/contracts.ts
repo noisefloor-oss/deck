@@ -94,7 +94,7 @@ export interface ApiClient {
   listTaskmasterRuns(projectID: string): Promise<TmRun[]>;
   // The chat ledger read path. A 404 with code no_agent_handle
   // is a STATE: the session's harness has no chat handle.
-  getSessionChats(sessionID: string): Promise<ChatLedger>;
+  getSessionChats(sessionID: string, signal?: AbortSignal): Promise<ChatLedger>;
   listChats(): Promise<ChatIndex>;
   // Optional so fixture clients that never ask do not grow a method; the
   // caller treats its absence as "unknown".

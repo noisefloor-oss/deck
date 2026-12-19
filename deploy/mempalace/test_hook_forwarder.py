@@ -807,10 +807,22 @@ class HookForwarderTest(unittest.TestCase):
                     if path == self.home / ".kimi-code" / "AGENTS.md":
                         self.assertIn("check `a2a inbox` between work phases", actual)
                         self.assertIn("before starting review, rebasing, or merging", actual)
-                        self.assertIn("use `a2a wait` rather than repeatedly polling", actual)
-                        self.assertIn("do not interrupt an in-flight tool call", actual)
+                        managed = actual.split(start, 1)[1].split(end, 1)[0]
+                        arguments = managed.split("```json\n", 1)[1].split("\n```", 1)[0]
+                        self.assertEqual(json.loads(arguments), {
+                            "command": "a2a wait --notify",
+                            "run_in_background": True,
+                            "disable_timeout": True,
+                            "description": "A2A mail ready: run a2a inbox and rearm",
+                        })
+                        self.assertIn("first interactive turn", managed)
+                        self.assertIn("check `TaskList` and rearm exactly one wait", managed)
+                        self.assertIn("Run `a2a inbox` to read it, handle each message once", managed)
+                        self.assertIn("If `--notify` is unavailable or the wait fails", managed)
+                        self.assertNotIn("a2a wait --timeout", managed)
                     else:
                         self.assertNotIn("## Active agent chats", actual)
+                        self.assertNotIn('"command": "a2a wait --notify"', actual)
                     if path in previous:
                         self.assertEqual(actual, previous[path], "rerunning configuration is byte-identical")
                     previous[path] = actual

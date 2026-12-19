@@ -84,6 +84,64 @@ test("a new row arriving while the panel is closed is unseen; open, it is seen a
   assert.equal(model.unseen, false, "arrived while open: already in front of the user");
 });
 
+test("mount and open share a read, and a burst of changes gets one follow-up", async () => {
+  const reads: Array<(ledger: ChatLedger) => void> = [];
+  const model = new ChatsPanelModel(client(() => new Promise((resolve) => reads.push(resolve))), "sess-1");
+  const mount = model.refresh();
+  model.setPanelOpen(true);
+  const open = model.refresh();
+  const change = model.refreshAfterChange();
+  const anotherChange = model.refreshAfterChange();
+  assert.equal(reads.length, 1);
+  const first = fixtureChatLedger("sess-1");
+  reads[0]!(first);
+  await Promise.all([mount, open]);
+  assert.equal(model.state, "ready");
+  assert.equal(model.agent, first.agent);
+  assert.equal(model.unseen, false);
+  assert.equal(reads.length, 2);
+  reads[1]!({ ...first, agent: "renamed" });
+  await Promise.all([change, anotherChange]);
+  assert.equal(model.agent, "renamed");
+  assert.equal(reads.length, 2);
+});
+
+test("switching sessions cancels the ledger read and drops queued changes", async () => {
+  let calls = 0;
+  let aborted = false;
+  const model = new ChatsPanelModel({
+    getSessionChats: (_id: string, signal: AbortSignal) => new Promise((_, reject) => {
+      calls++;
+      signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(signal.reason);
+      });
+    }),
+  } as unknown as ApiClient, "sess-1", { onChange: () => assert.fail("disposed panel repainted") });
+  const mount = model.refresh();
+  const change = model.refreshAfterChange();
+  model.dispose();
+  await Promise.all([mount, change]);
+  assert.equal(aborted, true);
+  assert.equal(calls, 1);
+});
+
+test("a stalled ledger read leaves loading and a later read can recover", async () => {
+  let stalled = true;
+  const model = new ChatsPanelModel({
+    getSessionChats: async (_id: string, signal?: AbortSignal) => {
+      if (!stalled) return fixtureChatLedger("sess-1");
+      return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+    },
+  } as unknown as ApiClient, "sess-1");
+  model.ledgerTimeoutMS = 20;
+  await model.refresh();
+  assert.equal(model.state, "unavailable");
+  stalled = false;
+  await model.refresh();
+  assert.equal(model.state, "ready");
+});
+
 test("a failed read after data keeps the data; before data it is unavailable; no handle is its own state", async () => {
   let fail: unknown = null;
   const model = new ChatsPanelModel(client(async () => {

@@ -863,8 +863,11 @@ func TestBrowserOverlayTagMatchesPlaywrightClient(t *testing.T) {
 		t.Fatal("Dockerfile has no browser stage")
 	}
 	browserStage, _, _ = strings.Cut(browserStage, "FROM golang:")
+	if got := strings.Count(browserStage, "sh /tmp/noisedeck-ubuntu-mirror.sh /etc/apt update"); got != 2 {
+		t.Errorf("both browser package-index refreshes must use the strict mirror fallback, got %d", got)
+	}
 	for _, required := range []string{
-		"apt-get -o Acquire::Retries=0 update",
+		"sh /tmp/noisedeck-ubuntu-mirror.sh /etc/apt update",
 		"apt-get -o Acquire::Retries=0 install -y --no-install-recommends apt libapt-pkg6.0t64",
 		`dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge 2.8.4ubuntu0.1`,
 		`dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libapt-pkg6.0t64)" ge 2.8.4ubuntu0.1`,
@@ -876,6 +879,19 @@ func TestBrowserOverlayTagMatchesPlaywrightClient(t *testing.T) {
 		}
 	}
 	purgeAt := strings.Index(browserStage, "apt-get purge -y --allow-remove-essential apt libapt-pkg6.0t64")
+	// Updating selected libraries leaves unrelated vulnerable packages from the base image installed.
+	upgradeAt := strings.Index(browserStage, "apt-get upgrade -y --no-install-recommends")
+	nodeHoldAt := strings.Index(browserStage, "apt-mark hold nodejs")
+	if nodeHoldAt < 0 || nodeHoldAt >= upgradeAt {
+		t.Error("browser must hold its digest-pinned Node package before upgrading Ubuntu packages")
+	}
+	if !strings.Contains(browserStage, `test "$(node --version)" = "v26.13.1"`) {
+		t.Error("browser must verify the pinned Node runtime after upgrading Ubuntu packages")
+	}
+	aptFixedAt := strings.Index(browserStage, `dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libapt-pkg6.0t64)" ge 2.8.4ubuntu0.1`)
+	if upgradeAt < 0 || upgradeAt <= aptFixedAt || upgradeAt >= purgeAt {
+		t.Error("browser must upgrade all installed packages after fixing APT and before removing it")
+	}
 	lastInstallAt := strings.LastIndex(browserStage, "apt-get install")
 	if purgeAt < 0 || lastInstallAt < 0 || purgeAt <= lastInstallAt {
 		t.Error("browser APT removal must follow its final package installation")

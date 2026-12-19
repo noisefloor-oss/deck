@@ -33,7 +33,10 @@ export class ChatsPanelModel {
   private client: ApiClient;
   private sessionID: string;
   private cb: ChatsPanelCallbacks;
-  private refreshSeq = 0;
+  private pending: Promise<void> | null = null;
+  private lifetime = new AbortController();
+  // Allow for transport time beyond the server's ten-second ledger budget.
+  ledgerTimeoutMS = 15_000;
   statusTimeoutMS = 8000;
   // seen holds, per live chat, the id of the last row you have had
   // in front of you: the panel was open when it arrived, or was opened
@@ -56,13 +59,31 @@ export class ChatsPanelModel {
     return this.seen.get(chatID);
   }
 
-  async refresh(): Promise<void> {
-    const seq = ++this.refreshSeq;
+  dispose(): void {
+    this.lifetime.abort();
+  }
+
+  // Opening during the mount read should show that result as soon as it arrives.
+  refresh(): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
+    this.pending ??= this.readLedger().finally(() => { this.pending = null; });
+    return this.pending;
+  }
+
+  // A change may postdate the snapshot in flight. All notifications during
+  // that read share the next one without delaying the first paint.
+  async refreshAfterChange(): Promise<void> {
+    if (this.pending) await this.pending;
+    return this.refresh();
+  }
+
+  private async readLedger(): Promise<void> {
     let ledger: ChatLedger;
     try {
-      ledger = await this.client.getSessionChats(this.sessionID);
+      const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.ledgerTimeoutMS)]);
+      ledger = await this.client.getSessionChats(this.sessionID, signal);
     } catch (cause) {
-      if (seq !== this.refreshSeq) return;
+      if (this.lifetime.signal.aborted) return;
       if (cause instanceof ApiError && cause.code === "no_agent_handle") {
         this.state = "no-agent";
         this.chats = [];
@@ -74,14 +95,14 @@ export class ChatsPanelModel {
         this.cb.onError?.("The chat ledger could not be read", cause);
       } else {
         const off = await this.agentChatOff();
-        if (seq !== this.refreshSeq) return;
+        if (this.lifetime.signal.aborted) return;
         this.state = off ? "off" : "unavailable";
         this.error = cause instanceof Error ? cause.message : String(cause);
       }
       this.cb.onChange?.();
       return;
     }
-    if (seq !== this.refreshSeq) return;
+    if (this.lifetime.signal.aborted) return;
     this.state = "ready";
     this.error = null;
     this.agent = ledger.agent;
@@ -92,7 +113,7 @@ export class ChatsPanelModel {
 
   private async agentChatOff(): Promise<boolean> {
     try {
-      return (await this.client.getChatsStatus?.(AbortSignal.timeout(this.statusTimeoutMS)))?.available === false;
+      return (await this.client.getChatsStatus?.(AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.statusTimeoutMS)])))?.available === false;
     } catch {
       return false;
     }

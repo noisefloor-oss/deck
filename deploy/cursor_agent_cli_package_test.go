@@ -13,9 +13,9 @@ func TestDockerfilePinsCursorAgentCLI(t *testing.T) {
 	}
 	dockerfile := string(raw)
 	for _, required := range []string{
-		"ARG CURSOR_AGENT_VERSION=2026.12.10-bbb5732",
-		"ARG CURSOR_AGENT_SHA256_AMD64=05cc4609d415b89d2ef087739d98c08c1cef8e01f96ffaf8ead766bab7794df5",
-		"ARG CURSOR_AGENT_SHA256_ARM64=867102a8c063f1dff9333c443eb7f04a4c3a446bae9a4f03227d63afa70395cc",
+		"ARG CURSOR_AGENT_VERSION=2026.12.15-99da7c2",
+		"ARG CURSOR_AGENT_SHA256_AMD64=af67770ce88e20bd9271acf9f72f2b734aa8a1b4d2d3b557691358ced1c46343",
+		"ARG CURSOR_AGENT_SHA256_ARM64=9a0046ecf1269b3f58e2254ac2329f2694e40c6ecc1829434597f0bf8bf37c3c",
 		"https://downloads.cursor.com/lab/${CURSOR_AGENT_VERSION}/linux/${cursor_arch}/agent-cli-package.tar.gz",
 		`test "$(cursor-agent --version)" = "${CURSOR_AGENT_VERSION}"`,
 		"cursor-agent --help >/tmp/cursor-agent-help",

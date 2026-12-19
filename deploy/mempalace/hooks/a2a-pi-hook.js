@@ -10,7 +10,7 @@
 
 import { spawn } from "node:child_process";
 
-const A2A = process.env.A2A_BIN ?? "/usr/local/bin/a2a";
+const A2A = process.env.A2A_BIN ?? "/opt/deck-session/bin/a2a";
 const PYTHON = process.env.NOISEDECK_MEMPALACE_PYTHON ?? "/usr/bin/python3";
 const HOOK_TIMEOUT_MS = 5000;
 // A mailbox read folds the relay's rooms, and those grow with the fleet:

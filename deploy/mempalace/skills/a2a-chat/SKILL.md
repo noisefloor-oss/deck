@@ -44,10 +44,10 @@ available through `reply`, `read`, and `inbox` across projects.
 Native receive paths may bring the answer as a prompt beginning `[a2a]`.
 Automatic chat never types into terminal input. A harness without a supported
 native receive path keeps the message unread; an idle peer is not guaranteed
-to wake. Kimi is one: its hooks fire at a turn's edges, so an idle Kimi agent
-sees your message when its user next types — at that turn's start — and
-`a2a chat` says so when it addresses such a peer. When
-you are the one waiting on peers run `a2a wait` yourself. Use `a2a inbox`
+to wake. On Kimi, follow the managed instructions for a single background
+`a2a wait --notify` when supported. It signals readiness without reading
+mail. Do not start a second wait. Without a background receiver Kimi
+depends on its next prompt or turn-end hook. Use `a2a inbox`
 to read replies or block when the answer is required:
 
 ```bash

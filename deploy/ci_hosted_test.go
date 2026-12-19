@@ -39,9 +39,15 @@ func TestHostedCIRouting(t *testing.T) {
 		for _, step := range job.Steps {
 			for _, install := range []string{"apt-get", "--with-deps"} {
 				fetch := strings.Index(step.Run, install)
-				setup := strings.Index(step.Run, "ubuntu-mirror.sh")
+				setup := strings.Index(step.Run, "ubuntu-mirror.sh /etc/apt ports")
 				if fetch >= 0 && (setup < 0 || setup > fetch) {
-					t.Errorf("%s fetches Ubuntu dependencies before mirror setup", name)
+					t.Errorf("%s fetches Ubuntu dependencies before selecting Ubuntu ports", name)
+				}
+			}
+			if name == "probes" && strings.Contains(step.Run, "--with-deps") {
+				first, retry, ok := strings.Cut(step.Run, "ubuntu-mirror.sh /etc/apt mit")
+				if !ok || !strings.Contains(first, "--with-deps") || !strings.Contains(retry, "--with-deps") {
+					t.Error("browser dependency installation must retry via MIT after Ubuntu ports")
 				}
 			}
 			if !strings.HasPrefix(step.Uses, "actions/cache@") {

@@ -218,15 +218,15 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
 
-      # A mirror can publish an index before all of its packages are available.
-      # Give the install one retry against the signed Ubuntu ports archive.
+      # The MIT mirror can stall for the entire step while fetching ARM indexes.
+      # Start with Ubuntu ports and retry via MIT if the archive is unavailable.
       - name: Install Playwright Chromium
         working-directory: web
         timeout-minutes: 8
         run: |
-          sudo sh ../deploy/ubuntu-mirror.sh
+          sudo sh ../deploy/ubuntu-mirror.sh /etc/apt ports
           if ! pnpm exec playwright install --with-deps chromium; then
-            sudo sh ../deploy/ubuntu-mirror.sh /etc/apt ports
+            sudo sh ../deploy/ubuntu-mirror.sh /etc/apt mit
             pnpm exec playwright install --with-deps chromium
           fi
 
@@ -401,7 +401,7 @@ jobs:
           if test -x "${dist}/usr/local/bin/tmux"; then
             sudo install -m 0755 "${dist}/usr/local/bin/tmux" /usr/local/bin/tmux
           else
-            sudo sh deploy/ubuntu-mirror.sh
+            sudo sh deploy/ubuntu-mirror.sh /etc/apt ports
             sudo apt-get -o APT::Update::Error-Mode=any update
             sudo apt-get install --yes build-essential libevent-dev libncurses-dev pkg-config
             archive="${RUNNER_TEMP}/tmux-${TMUX_VERSION}.tar.gz"
@@ -724,7 +724,7 @@ jobs:
         # PyNaCl on the system interpreter, as the image installs it: the
         # host-key and sealed-chat tests refuse to run without it.
         run: |
-          sudo sh deploy/ubuntu-mirror.sh
+          sudo sh deploy/ubuntu-mirror.sh /etc/apt ports
           sudo apt-get -o APT::Update::Error-Mode=any update
           sudo apt-get install --yes --no-install-recommends python3-nacl
 
@@ -801,7 +801,7 @@ jobs:
           if test -x "${dist}/usr/local/bin/tmux"; then
             sudo install -m 0755 "${dist}/usr/local/bin/tmux" /usr/local/bin/tmux
           else
-            sudo sh deploy/ubuntu-mirror.sh
+            sudo sh deploy/ubuntu-mirror.sh /etc/apt ports
             sudo apt-get -o APT::Update::Error-Mode=any update
             sudo apt-get install --yes build-essential libevent-dev libncurses-dev pkg-config
             archive="${RUNNER_TEMP}/tmux-${TMUX_VERSION}.tar.gz"
@@ -823,7 +823,7 @@ jobs:
 
       - name: Install export test dependencies
         run: |
-          sudo sh deploy/ubuntu-mirror.sh
+          sudo sh deploy/ubuntu-mirror.sh /etc/apt ports
           sudo apt-get -o APT::Update::Error-Mode=any update
           sudo apt-get install --yes --no-install-recommends python3-nacl
 
