@@ -1,5 +1,5 @@
 # Standalone relay: native architecture, identical locked MemPalace to Deck.
-FROM cgr.dev/chainguard/wolfi-base@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS relay-build
+FROM cgr.dev/chainguard/wolfi-base@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS relay-build
 ARG UV_VERSION=0.13.5
 ARG MEMPALACE_VERSION=3.12.0
 ARG MEMPALACE_COMMIT=4df7b830ff1398332d4118884520a24f1aab9cc1
@@ -25,7 +25,7 @@ RUN apk upgrade --no-cache \
     && test "$(/opt/mempalace/venv/bin/mempalace --version)" = "MemPalace ${MEMPALACE_VERSION}" \
     && install -m 0555 /tmp/migrate-to-sqlite.py /usr/local/lib/migrate-mempalace-to-sqlite.py \
     && rm -rf /tmp/security-uv.lock /tmp/sqlite-only.patch /tmp/migrate-to-sqlite.py /tmp/test_migrate_to_sqlite.py /tmp/uv /tmp/source /root/.cache
-FROM cgr.dev/chainguard/wolfi-base@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54
+FROM cgr.dev/chainguard/wolfi-base@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5
 RUN apk upgrade --no-cache \
     && apk add --no-cache python-3.14 ca-certificates-bundle libgomp libstdc++
 COPY --from=relay-build /opt/mempalace/venv /opt/mempalace/venv
